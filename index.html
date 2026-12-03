@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>THE LINE OF DRIFT - GRAND PROVED IT</title>
+    <link rel="icon" type="image/jpeg" href="/assets/aistudio/1795732487333_55b4f9ac.jpg" />
+    <meta name="description" content="Jogo 3D de corrida e perseguição policial com física realista, modo história com Luca & Miguel, carreira, multiplayer com salas de 4 dígitos, ranking, customização e suporte a giroscópio." />
+    <meta property="og:title" content="THE LINE OF DRIFT - GRAND PROVED IT" />
+    <meta property="og:description" content="Jogo 3D de corrida e perseguição policial com física realista, modo história com Luca & Miguel, carreira, multiplayer com salas de 4 dígitos, ranking, customização e suporte a giroscópio." />
+    <meta property="og:image" content="/assets/aistudio/1795732412848_f9cc8f19.jpg" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="/assets/aistudio/1795732412848_f9cc8f19.jpg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/index.css" />
+  </head>
+  <body>
+    <div
+      id="bootLoadingScreen"
+      class="game-loading-overlay"
+      role="status"
+      aria-live="polite"
+      style="position:fixed;inset:0;z-index:99999;background:radial-gradient(circle at 50% 25%,#18181b 0%,#09090b 70%,#050507 100%);color:#f4f4f5;display:flex;align-items:center;justify-content:center;padding:24px;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif;"
+    >
+      <img
+        src="/assets/aistudio/1795732412848_f9cc8f19.jpg"
+        alt=""
+        class="loading-cover-bg"
+        referrerpolicy="no-referrer"
+        style="position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.14;filter:grayscale(45%);pointer-events:none;"
+      />
+      <div class="loading-card">
+        <div class="loading-poster-wrap">
+          <img
+            src="/assets/aistudio/1795732406388_015ad713.jpg"
+            alt="Capa GRAND PROVED IT"
+            class="loading-poster"
+            referrerpolicy="no-referrer"
+          />
+        </div>
+        <div class="loading-info-col">
+          <div class="loading-kicker-row">
+            <img
+              src="/assets/aistudio/1795732487333_55b4f9ac.jpg"
+              alt="Logo GPI"
+              class="brand-logo-crest"
+              referrerpolicy="no-referrer"
+            />
+            <div class="loading-kicker">
+              <span class="loading-spinner" aria-hidden="true"></span>
+              <span>CARREGANDO MOTOR 3D</span>
+            </div>
+          </div>
+          <h1 class="loading-title">GRAND <span>PROVED IT</span></h1>
+          <p class="loading-status-text" id="bootLoadingText">Inicializando motor 3D e áudio...</p>
+          <div class="loading-progress-track">
+            <div class="loading-progress-fill" id="bootLoadingBarFill" style="width:14%;"></div>
+          </div>
+          <div class="loading-meta-row">
+            <span id="bootLoadingTip">Preparando ruas, relevos e reflexos em tempo real...</span>
+            <strong id="bootLoadingPercent">14%</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/index.ts"></script>
+  </body>
+</html>

@@ -1,11 +1,11 @@
-<div align="center">
+# The Line Of Drift (Grand Proved It)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+The ultimate 3D drift and police pursuit game, ported to Android (Kotlin & Jetpack Compose).
 
-  <h1>Built with AI Studio</h2>
-
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## Features
+- **Story Mode**: Follow Luca & Miguel through clandestine missions and high-speed police pursuits across Neo-Tokyo.
+- **Career & Open World**: Explore the city, escape police patrols, and build your reputation.
+- **Garage & Customization**: Unlock elite vehicles (JDM, Muscle, Super cars) and upgrade engines, handling, nitro, and armor.
+- **Multiplayer**: Join or create online lobbies with 4-digit room codes.
+- **Challenges & Leaderboard**: Test your driving skills in extreme drift and speed challenges.
+- **Settings & Controls**: Customize audio volume, graphics quality, and touch/gyro controls.

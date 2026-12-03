@@ -1,0 +1,8 @@
+{
+  "name": "THE LINE OF DRIFT ",
+  "description": "Jogo 3D de corrida e perseguição policial com física realista, modo história com Luca \u0026 Miguel, carreira, multiplayer com salas de 4 dígitos, ranking, customização e suporte a giroscópio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
