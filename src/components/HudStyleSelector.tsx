@@ -1,16 +1,45 @@
 import React from 'react';
-import { Monitor, CheckCircle2 } from 'lucide-react';
-import { HudStyleId } from '../types/game';
-import { HUD_STYLES } from '../data/gameData';
+import { Monitor, CheckCircle2, Sliders } from 'lucide-react';
+import { GameLanguage, HudStyleId, ManualHudConfig } from '../types/game';
+import { DEFAULT_MANUAL_HUD, HUD_STYLES } from '../data/gameData';
+import { ManualHudEditor } from './ManualHudEditor';
+import { getGlobalLanguage, localizeHudStyle } from '../i18n/translations';
 
 interface HudStyleSelectorProps {
   selectedHud: HudStyleId;
   onSelect: (hudStyle: HudStyleId) => void;
+  manualHud?: ManualHudConfig;
+  onChangeManualHud?: (manualHud: ManualHudConfig) => void;
   compact?: boolean;
+  language?: GameLanguage;
 }
 
+const HUD_SELECTOR_TITLE: Record<GameLanguage, string> = {
+  pt: 'Modelo do HUD em Jogo',
+  en: 'In-Game HUD Style',
+  es: 'Estilo de HUD en Juego',
+  ko: '인게임 HUD 스타일',
+  zh: '游戏内 HUD 样式'
+};
+
 const MiniHudDiagram: React.FC<{ styleId: HudStyleId; selected: boolean }> = ({ styleId, selected }) => {
-  const accent = selected ? '#f59e0b' : '#71717a';
+  const accent = selected ? '#b3893b' : '#71717a';
+
+  if (styleId === 'manual') {
+    return (
+      <div className="w-full h-14 rounded-md bg-zinc-950 border border-amber-500/40 p-1.5 flex flex-col justify-between">
+        <div className="flex items-center justify-between">
+          <Sliders className="w-3 h-3 text-amber-400" />
+          <span className="font-mono text-[8px] text-amber-400 font-bold">MANUAL</span>
+        </div>
+        <div className="flex items-center justify-between gap-1">
+          <div className="h-2 flex-1 bg-zinc-800 rounded-xs" />
+          <div className="h-2 w-6 rounded-xs" style={{ backgroundColor: accent }} />
+          <div className="h-2 flex-1 bg-zinc-800 rounded-xs" />
+        </div>
+      </div>
+    );
+  }
 
   if (styleId === 'racing_pro') {
     return (
@@ -67,18 +96,17 @@ const MiniHudDiagram: React.FC<{ styleId: HudStyleId; selected: boolean }> = ({ 
     );
   }
 
-  // Tactical default
   return (
     <div className="w-full h-14 rounded-md bg-zinc-950 border border-zinc-800 p-1.5 flex flex-col justify-between">
       <div className="flex items-start justify-between">
         <div className="w-11 h-3 bg-zinc-800 rounded-xs" />
         <div className="w-8 h-3 bg-zinc-900 border border-zinc-700 rounded-xs" />
-        <div className="w-5 h-5 bg-sky-950 border border-zinc-700 rounded-xs" />
+        <div className="w-5 h-5 bg-zinc-900 border border-zinc-700 rounded-xs" />
       </div>
       <div className="flex items-end justify-center gap-1.5">
-        <div className="w-7 h-2 bg-emerald-600/70 rounded-xs" />
+        <div className="w-7 h-2 bg-stone-500/70 rounded-xs" />
         <div className="w-10 h-3.5 rounded-xs" style={{ backgroundColor: accent }} />
-        <div className="w-7 h-2 bg-amber-600/70 rounded-xs" />
+        <div className="w-7 h-2 bg-zinc-600/80 rounded-xs" />
       </div>
     </div>
   );
@@ -87,21 +115,25 @@ const MiniHudDiagram: React.FC<{ styleId: HudStyleId; selected: boolean }> = ({ 
 export const HudStyleSelector: React.FC<HudStyleSelectorProps> = ({
   selectedHud,
   onSelect,
-  compact = false
+  manualHud,
+  onChangeManualHud,
+  compact = false,
+  language
 }) => {
+  const lang = language ?? getGlobalLanguage();
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-bold uppercase tracking-wider text-zinc-100 flex items-center gap-2">
           <Monitor className="w-4 h-4 text-amber-400" />
-          Modelo do HUD em Jogo
+          {HUD_SELECTOR_TITLE[lang]}
         </span>
         <span className="text-[11px] font-mono text-amber-400 font-semibold">
-          {HUD_STYLES.find((h) => h.id === selectedHud)?.name}
+          {localizeHudStyle(selectedHud, lang)}
         </span>
       </div>
 
-      <div className={`grid grid-cols-1 sm:grid-cols-2 ${compact ? 'gap-2.5' : 'lg:grid-cols-4 gap-3'}`}>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${compact ? 'gap-2.5' : 'lg:grid-cols-3 gap-3'}`}>
         {HUD_STYLES.map((hud) => {
           const isSelected = hud.id === selectedHud;
           return (
@@ -110,18 +142,20 @@ export const HudStyleSelector: React.FC<HudStyleSelectorProps> = ({
               type="button"
               onClick={() => onSelect(hud.id)}
               className={`text-left p-3 rounded-xl border transition flex flex-col gap-2 ${
+                hud.id === 'manual' ? 'sm:col-span-2 lg:col-span-1' : ''
+              } ${
                 isSelected
-                  ? 'bg-zinc-950 border-amber-500 shadow-lg'
+                  ? 'bg-zinc-950 border-[#b3893b]'
                   : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-600'
               }`}
             >
               <MiniHudDiagram styleId={hud.id} selected={isSelected} />
               <div className="flex items-center justify-between gap-1">
-                <span className={`text-xs font-bold ${isSelected ? 'text-amber-400' : 'text-zinc-100'}`}>
-                  {hud.name}
+                <span className={`text-xs font-bold ${isSelected ? 'text-stone-100' : 'text-zinc-200'}`}>
+                  {localizeHudStyle(hud.id, lang)}
                 </span>
                 {isSelected ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#b3893b] shrink-0" />
                 ) : (
                   <span className="text-[9px] font-mono text-zinc-500 uppercase">{hud.tag}</span>
                 )}
@@ -131,6 +165,10 @@ export const HudStyleSelector: React.FC<HudStyleSelectorProps> = ({
           );
         })}
       </div>
+
+      {selectedHud === 'manual' && onChangeManualHud && (
+        <ManualHudEditor config={manualHud ?? DEFAULT_MANUAL_HUD} onChange={onChangeManualHud} language={lang} />
+      )}
     </div>
   );
 };

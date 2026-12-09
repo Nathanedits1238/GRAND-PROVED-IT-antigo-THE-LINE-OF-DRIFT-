@@ -63,7 +63,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: contrast(1.06) saturate(0.85);
+  filter: contrast(1.08) saturate(0.55);
 }
 
 .loading-kicker-row {
@@ -77,7 +77,7 @@
   width: 28px;
   height: 28px;
   border-radius: 6px;
-  border: 1px solid rgba(217, 119, 6, 0.45);
+  border: 1px solid rgba(179, 137, 59, 0.4);
   object-fit: cover;
 }
 
@@ -88,14 +88,14 @@
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 1.4px;
-  color: #d4a843;
+  color: #b3893b;
 }
 
 .loading-spinner {
   width: 7px;
   height: 7px;
   border-radius: 2px;
-  background-color: #d4a843;
+  background-color: #b3893b;
 }
 
 .loading-title {
@@ -108,7 +108,7 @@
 }
 
 .loading-title span {
-  color: #e5a93c;
+  color: #c29747;
 }
 
 .loading-status-text {
@@ -127,7 +127,7 @@
 
 .loading-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #b45309, #e5a93c);
+  background: linear-gradient(90deg, #785a28, #c29747);
   border-radius: 4px;
   transition: width 0.3s ease;
 }
@@ -145,3 +145,44 @@
   color: #e5a93c;
   font-variant-numeric: tabular-nums;
 }
+
+/* Smooth Menu Screen & Tab Entrance Transitions */
+@keyframes screenFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tabFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.screen-enter {
+  animation: screenFadeSlideIn 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+.tab-enter {
+  animation: tabFadeSlideIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-enter,
+  .tab-enter {
+    animation: none;
+  }
+}
+

@@ -1,5 +1,7 @@
 import { REAL_AUDIO_ASSETS } from '../data/gameData';
 
+import { LocomotionMode, CutsceneSfx, VehicleCategory } from '../types/game';
+
 export type CityEnvironment = 'rain' | 'intersection' | 'highway';
 export type GroundSurfaceType = 'concrete' | 'wood';
 
@@ -319,8 +321,17 @@ class SoundEngine {
     windSource.start();
   }
 
-  public setVehicleAudioProfile(category: 'jdm' | 'muscle' | 'super' | 'police') {
-    this.vehicleCategory = category;
+  public setVehicleAudioProfile(category: VehicleCategory) {
+    if (
+      category === 'jdm' ||
+      category === 'muscle' ||
+      category === 'super' ||
+      category === 'police'
+    ) {
+      this.vehicleCategory = category;
+    } else {
+      this.vehicleCategory = 'jdm';
+    }
   }
 
   public setAmbienceEnabled(enabled: boolean) {
@@ -401,7 +412,7 @@ class SoundEngine {
     speedKmh: number,
     isAccelerating: boolean,
     isNitro: boolean,
-    mode: 'car' | 'motorcycle' | 'bicycle' | 'skateboard' | 'on_foot' = 'car',
+    mode: LocomotionMode = 'car',
     surface: GroundSurfaceType = 'concrete'
   ) {
     if (!this.ctx || !this.engineOsc1 || !this.engineOsc2 || !this.engineGain) return;
@@ -482,6 +493,16 @@ class SoundEngine {
           targetFootConcrete = Math.min(0.45, 0.18 + (absSpeed / 28) * 0.27);
         }
       }
+    } else if (mode === 'train_steam') {
+      const chuffFreq = 32 + (absSpeed / 140) * 95;
+      this.engineOsc1.frequency.setTargetAtTime(chuffFreq, now, 0.08);
+      this.engineOsc2.frequency.setTargetAtTime(chuffFreq * 2.0, now, 0.08);
+      synthFallbackGain = isAccelerating ? 0.09 : absSpeed > 3 ? 0.05 : 0.02;
+    } else if (mode === 'train_electric') {
+      const humFreq = 88 + (absSpeed / 180) * 165;
+      this.engineOsc1.frequency.setTargetAtTime(humFreq, now, 0.08);
+      this.engineOsc2.frequency.setTargetAtTime(humFreq * 1.5, now, 0.08);
+      synthFallbackGain = isAccelerating ? 0.08 : absSpeed > 3 ? 0.04 : 0.015;
     }
 
     this.engineGain.gain.setTargetAtTime(synthFallbackGain, now, 0.08);
@@ -533,6 +554,64 @@ class SoundEngine {
       src.start(this.ctx.currentTime, 0, Math.min(1.6, buf.duration));
     } catch {
       // Ignore sample playback errors
+    }
+  }
+
+  public playGunshotSound(silenced = false) {
+    if (!this.ctx || !this.masterGain) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = silenced ? 'sine' : 'sawtooth';
+      osc.frequency.setValueAtTime(silenced ? 420 : 210, now);
+      osc.frequency.exponentialRampToValueAtTime(silenced ? 95 : 42, now + (silenced ? 0.08 : 0.16));
+      gain.gain.setValueAtTime(silenced ? 0.16 : 0.34, now);
+      gain.gain.exponentialRampToValueAtTime(0.002, now + (silenced ? 0.09 : 0.18));
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.19);
+
+      if (this.sharedNoiseBuffer) {
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.sharedNoiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = silenced ? 'bandpass' : 'lowpass';
+        filter.frequency.setValueAtTime(silenced ? 1600 : 2400, now);
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(silenced ? 0.14 : 0.36, now);
+        nGain.gain.exponentialRampToValueAtTime(0.002, now + (silenced ? 0.07 : 0.16));
+        noise.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(this.masterGain);
+        noise.start(now, 0, silenced ? 0.08 : 0.18);
+      }
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
+  public playPickupSound() {
+    if (!this.ctx || !this.masterGain) return;
+    try {
+      const now = this.ctx.currentTime;
+      const notes = [660, 990];
+      notes.forEach((f, idx) => {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        const t0 = now + idx * 0.055;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, t0);
+        gain.gain.setValueAtTime(0.14, t0);
+        gain.gain.exponentialRampToValueAtTime(0.003, t0 + 0.12);
+        osc.connect(gain);
+        gain.connect(this.masterGain!);
+        osc.start(t0);
+        osc.stop(t0 + 0.13);
+      });
+    } catch {
+      // Ignore audio errors
     }
   }
 
@@ -624,6 +703,49 @@ class SoundEngine {
       gain.connect(this.masterGain);
       osc.start();
       osc.stop(this.ctx.currentTime + 0.26);
+    } catch {
+      // Audio fallback
+    }
+  }
+
+  public playCrashSound() {
+    this.playImpactSound();
+  }
+
+  public playTrainWhistle(isSteam = true) {
+    if (!this.ctx || !this.masterGain) return;
+    try {
+      const now = this.ctx.currentTime;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(0.35, now + 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+      gain.connect(this.masterGain);
+
+      if (isSteam) {
+        // Multi-chime steam whistle (3 harmonic pipes: 440Hz, 554Hz, 659Hz)
+        const freqs = [440, 554, 659];
+        freqs.forEach((f) => {
+          const osc = this.ctx!.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(f, now);
+          osc.frequency.linearRampToValueAtTime(f * 1.02, now + 0.5);
+          osc.connect(gain);
+          osc.start(now);
+          osc.stop(now + 1.15);
+        });
+      } else {
+        // Modern dual-tone electric locomotive horn
+        const freqs = [311, 470];
+        freqs.forEach((f) => {
+          const osc = this.ctx!.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(f, now);
+          osc.connect(gain);
+          osc.start(now);
+          osc.stop(now + 0.85);
+        });
+      }
     } catch {
       // Audio fallback
     }
@@ -808,6 +930,89 @@ class SoundEngine {
       osc.stop(this.ctx.currentTime + 0.13);
     } catch {
       // Ignore audio errors
+    }
+  }
+
+  public playCutsceneSfx(sfx?: CutsceneSfx) {
+    if (!sfx || sfx === 'none') return;
+    if (sfx === 'radio_beep') {
+      this.playPhoneBeep();
+      return;
+    }
+    if (!this.ctx || !this.masterGain) return;
+    try {
+      const now = this.ctx.currentTime;
+      if (sfx === 'comic_boing') {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(185, now);
+        osc.frequency.exponentialRampToValueAtTime(540, now + 0.14);
+        osc.frequency.exponentialRampToValueAtTime(290, now + 0.34);
+        gain.gain.setValueAtTime(0.24, now);
+        gain.gain.exponentialRampToValueAtTime(0.004, now + 0.38);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.4);
+      } else if (sfx === 'horn_honk') {
+        [370, 466].forEach((freq) => {
+          const osc = this.ctx!.createOscillator();
+          const gain = this.ctx!.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.setValueAtTime(0.09, now + 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.003, now + 0.32);
+          osc.connect(gain);
+          gain.connect(this.masterGain!);
+          osc.start(now);
+          osc.stop(now + 0.34);
+        });
+      } else if (sfx === 'siren_chirp') {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(640, now);
+        osc.frequency.linearRampToValueAtTime(1220, now + 0.18);
+        osc.frequency.linearRampToValueAtTime(690, now + 0.36);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.004, now + 0.42);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.44);
+      } else if (sfx === 'engine_rev') {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(75, now);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.32);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.72);
+        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.exponentialRampToValueAtTime(0.005, now + 0.78);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.8);
+      } else if (sfx === 'victory_fanfare') {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((f, idx) => {
+          const osc = this.ctx!.createOscillator();
+          const gain = this.ctx!.createGain();
+          const t0 = now + idx * 0.09;
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(f, t0);
+          gain.gain.setValueAtTime(0.15, t0);
+          gain.gain.exponentialRampToValueAtTime(0.003, t0 + (idx === notes.length - 1 ? 0.55 : 0.2));
+          osc.connect(gain);
+          gain.connect(this.masterGain!);
+          osc.start(t0);
+          osc.stop(t0 + (idx === notes.length - 1 ? 0.58 : 0.22));
+        });
+      }
+    } catch {
+      // Ignore cutscene audio errors
     }
   }
 

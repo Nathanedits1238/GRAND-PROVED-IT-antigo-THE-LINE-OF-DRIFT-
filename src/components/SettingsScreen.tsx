@@ -12,7 +12,8 @@ import {
   CheckCircle2,
   Cpu,
   Lock,
-  HardDrive
+  HardDrive,
+  Globe
 } from 'lucide-react';
 import { GraphicsQuality, PlayerProfile } from '../types/game';
 import { audioEngine } from '../audio/audioEngine';
@@ -20,6 +21,12 @@ import { DIFFICULTY_PRESETS, getDifficultyPreset, TUTORIAL_AUDIO } from '../data
 import { detectDeviceGraphicsCapability } from '../utils/deviceCapabilities';
 import { HudStyleSelector } from './HudStyleSelector';
 import { signInWithGoogleDrive, saveGameToGoogleDrive, loadGameFromGoogleDrive } from '../services/googleDriveService';
+import {
+  LANGUAGE_OPTIONS,
+  normalizeLanguage,
+  t,
+  localizeDifficulty
+} from '../i18n/translations';
 
 interface SettingsScreenProps {
   profile: PlayerProfile;
@@ -28,13 +35,6 @@ interface SettingsScreenProps {
   onExportBackup?: () => void;
   onImportBackup?: (jsonText: string) => boolean;
 }
-
-const GRAPHICS_TIERS: { id: GraphicsQuality; label: string; detail: string }[] = [
-  { id: 'low', label: 'Baixo', detail: 'Física arcade · Desempenho máx.' },
-  { id: 'medium', label: 'Médio', detail: 'Física padrão · Equilibrado' },
-  { id: 'high', label: 'Alto', detail: 'Física 2x · Alta nitidez' },
-  { id: 'ultra', label: 'Ultra', detail: 'Física real 4x · Sombras 3D' }
-];
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   profile,
@@ -49,11 +49,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [driveToken, setDriveToken] = useState<string | null>(null);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
 
+  const lang = normalizeLanguage(profile.language);
   const deviceCap = useMemo(() => detectDeviceGraphicsCapability(), []);
   const effectiveQuality: GraphicsQuality =
     profile.graphicsQuality === 'ultra' && !deviceCap.ultraSupported
       ? 'high'
       : profile.graphicsQuality;
+
+  const GRAPHICS_TIERS: { id: GraphicsQuality; label: string }[] = [
+    { id: 'low', label: t(lang, 'settings.gfxLow') },
+    { id: 'medium', label: t(lang, 'settings.gfxMedium') },
+    { id: 'high', label: t(lang, 'settings.gfxHigh') },
+    { id: 'ultra', label: t(lang, 'settings.gfxUltra') }
+  ];
 
   const handleVolumeChange = (newVal: number) => {
     onUpdateProfile({ soundVolume: newVal });
@@ -141,34 +149,69 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <button
           onClick={onBack}
           className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-amber-500/70 text-zinc-200 hover:text-amber-400 transition"
+          aria-label={t(lang, 'common.back')}
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div>
           <h1 className="font-display text-2xl font-bold uppercase tracking-wide text-zinc-50">
-            Configurações
+            {t(lang, 'settings.title')}
           </h1>
           <p className="text-xs text-zinc-400">
-            Gráficos por hardware · Áudio · Controles · Backup
+            {t(lang, 'settings.subtitle')}
           </p>
         </div>
       </header>
 
       <div className="max-w-2xl mx-auto w-full my-6 flex flex-col gap-5">
+        {/* Language Selector Card */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-zinc-100 flex items-center gap-2 uppercase tracking-wider">
+              <Globe className="w-4 h-4 text-amber-400" /> {t(lang, 'settings.languageTitle')}
+            </h2>
+            <span className="text-xs font-mono text-amber-400">
+              {LANGUAGE_OPTIONS.find((o) => o.id === lang)?.nativeLabel}
+            </span>
+          </div>
+          <p className="text-xs text-zinc-400">{t(lang, 'settings.languageDesc')}</p>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {LANGUAGE_OPTIONS.map((opt) => {
+              const selected = opt.id === lang;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateProfile({ language: opt.id })}
+                  className={`py-2.5 px-2 rounded-lg border text-center transition flex flex-col items-center gap-0.5 ${
+                    selected
+                      ? 'bg-zinc-950 text-amber-400 border-amber-500'
+                      : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-600'
+                  }`}
+                >
+                  <span className="text-xs font-bold">{opt.nativeLabel}</span>
+                  <span className="text-[10px] font-mono text-zinc-500">{opt.code}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Graphics Quality with Device-Gated Ultra */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 flex flex-col gap-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-zinc-100 flex items-center gap-2 uppercase tracking-wider">
-              <Sparkles className="w-4 h-4 text-amber-400" /> Qualidade dos Gráficos 3D
+              <Sparkles className="w-4 h-4 text-amber-400" /> {t(lang, 'settings.graphicsTitle')}
             </h2>
             <span
               className={`text-[11px] font-semibold font-mono ${
                 deviceCap.ultraSupported ? 'text-amber-400' : 'text-zinc-500'
               }`}
             >
-              Ultra: {deviceCap.ultraSupported ? 'Disponível' : 'Indisponível'}
+              Ultra: {deviceCap.ultraSupported ? t(lang, 'common.on') : t(lang, 'common.locked')}
             </span>
           </div>
+          <p className="text-xs text-zinc-400 -mt-1">{t(lang, 'settings.graphicsDesc')}</p>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {GRAPHICS_TIERS.map((tier) => {
@@ -196,9 +239,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <span className="text-xs font-bold uppercase tracking-wide">{tier.label}</span>
                     {isUltraDisabled && <Lock className="w-3 h-3 text-zinc-600 shrink-0" />}
                   </div>
-                  <span className="text-[10px] text-zinc-500 leading-tight">
-                    {isUltraDisabled ? 'Requer GPU dedicada' : tier.detail}
-                  </span>
                 </button>
               );
             })}
@@ -208,15 +248,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <span className="flex items-center gap-1.5 font-semibold text-zinc-300">
                 <Cpu className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                Diagnóstico do Dispositivo
+                GPU / CPU
               </span>
               <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
-                {deviceCap.cpuCores} núcleos
+                {deviceCap.cpuCores} cores
                 {deviceCap.deviceMemoryGb !== null ? ` · ${deviceCap.deviceMemoryGb} GB RAM` : ''}
-                {deviceCap.maxTextureSize > 0 ? ` · Tex ${deviceCap.maxTextureSize}px` : ''}
+                {deviceCap.maxTextureSize > 0 ? ` · ${deviceCap.maxTextureSize}px` : ''}
               </span>
             </div>
-            <p className="text-[11px] text-zinc-400 leading-snug">{deviceCap.reason}</p>
+            <p className="text-[11px] text-zinc-400 leading-snug">{t(lang, 'settings.ultraUnsupported')}</p>
             <p className="text-[10px] font-mono text-zinc-500 truncate">
               GPU: {deviceCap.rendererName}
             </p>
@@ -227,28 +267,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 flex flex-col gap-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
-              Dificuldade · Polícia &amp; NPCs
+              {t(lang, 'settings.difficultyTitle')}
             </h2>
             <span className="text-xs font-mono text-amber-400">
-              {getDifficultyPreset(profile.difficulty).label}
+              {localizeDifficulty(getDifficultyPreset(profile.difficulty).id, lang).label}
             </span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {DIFFICULTY_PRESETS.map((preset) => {
               const selected = getDifficultyPreset(profile.difficulty).id === preset.id;
+              const pText = localizeDifficulty(preset.id, lang);
               return (
                 <button
                   key={preset.id}
                   type="button"
                   onClick={() => onUpdateProfile({ difficulty: preset.id })}
-                  className={`py-2.5 px-2.5 rounded-lg border text-center transition whitespace-nowrap text-xs font-bold ${
+                  className={`py-2.5 px-2.5 rounded-lg border text-center transition whitespace-nowrap truncate text-xs font-bold ${
                     selected
                       ? 'bg-zinc-950 text-amber-400 border-amber-500'
                       : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-600 hover:text-zinc-200'
                   }`}
                 >
-                  {preset.label}
+                  {pText.label}
                 </button>
               );
             })}
@@ -256,11 +297,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
           <div className="bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 flex flex-col gap-1 text-xs">
             <div className="flex flex-wrap items-center gap-2 text-zinc-200 font-semibold">
-              <span>{getDifficultyPreset(profile.difficulty).policeLabel}</span>
+              <span>{localizeDifficulty(getDifficultyPreset(profile.difficulty).id, lang).policeLabel}</span>
               <span className="text-zinc-600" aria-hidden="true">·</span>
-              <span className="text-amber-400">{getDifficultyPreset(profile.difficulty).npcLabel}</span>
+              <span className="text-amber-400">{localizeDifficulty(getDifficultyPreset(profile.difficulty).id, lang).npcLabel}</span>
             </div>
-            <p className="text-[11px] text-zinc-400">{getDifficultyPreset(profile.difficulty).description}</p>
+            <p className="text-[11px] text-zinc-400">
+              {localizeDifficulty(getDifficultyPreset(profile.difficulty).id, lang).description}
+            </p>
           </div>
         </div>
 
@@ -269,6 +312,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <HudStyleSelector
             selectedHud={profile.hudStyle ?? 'tactical'}
             onSelect={(hudStyle) => onUpdateProfile({ hudStyle })}
+            manualHud={profile.manualHud}
+            onChangeManualHud={(manualHud) => onUpdateProfile({ hudStyle: 'manual', manualHud })}
             compact
           />
         </div>
@@ -278,7 +323,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <Volume2 className="w-4 h-4 text-amber-400" />
-              <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">Áudio & Efeitos</h2>
+              <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
+                {t(lang, 'settings.sfxVolume')}
+              </h2>
             </div>
             <span className="text-xs font-mono font-bold text-amber-400 tabular-nums">
               {Math.round(profile.soundVolume * 100)}%
@@ -292,13 +339,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             step="0.05"
             value={profile.soundVolume}
             onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
-            className="w-full accent-amber-500 cursor-pointer h-1.5 bg-zinc-800 rounded-lg appearance-none"
+            className="w-full accent-[#b3893b] cursor-pointer h-1.5 bg-zinc-800 rounded-lg appearance-none"
           />
 
           <div className="flex items-center justify-between pt-3 border-t border-zinc-800">
             <div className="flex items-center gap-2.5">
               <Music className="w-4 h-4 text-zinc-300" />
-              <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">Trilha Sonora</h2>
+              <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
+                {t(lang, 'settings.musicVolume')}
+              </h2>
             </div>
             <span className="text-xs font-mono font-bold text-zinc-200 tabular-nums">
               {Math.round((profile.musicVolume ?? 0.5) * 100)}%
@@ -312,7 +361,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             step="0.05"
             value={profile.musicVolume ?? 0.5}
             onChange={(e) => handleMusicVolumeChange(parseFloat(e.target.value))}
-            className="w-full accent-amber-500 cursor-pointer h-1.5 bg-zinc-800 rounded-lg appearance-none"
+            className="w-full accent-[#b3893b] cursor-pointer h-1.5 bg-zinc-800 rounded-lg appearance-none"
           />
         </div>
 
@@ -321,11 +370,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
             <div>
               <div className="flex items-center gap-2">
-                <Compass className="w-4 h-4 text-amber-400" />
-                <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">Direção por Giroscópio</h2>
+                <Compass className="w-4 h-4 text-[#b3893b]" />
+                <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
+                  {t(lang, 'settings.controlsGyro')}
+                </h2>
               </div>
               <p className="text-xs text-zinc-400 mt-1">
-                Incline o dispositivo para esterçar nas curvas
+                {t(lang, 'settings.gyroSens')}
               </p>
             </div>
 
@@ -336,7 +387,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 })
               }
               className={`w-12 h-7 rounded-full p-1 transition-colors shrink-0 ${
-                profile.controlsMode === 'gyro' ? 'bg-amber-500' : 'bg-zinc-800 border border-zinc-700'
+                profile.controlsMode === 'gyro' ? 'bg-[#b3893b]' : 'bg-zinc-800 border border-zinc-700'
               }`}
             >
               <div
@@ -349,21 +400,31 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
           <div className="flex flex-col gap-2.5">
             <h2 className="text-sm font-bold text-zinc-100 flex items-center gap-2 uppercase tracking-wider">
-              <Smartphone className="w-4 h-4 text-amber-400" /> Modo de Controle Primário
+              <Smartphone className="w-4 h-4 text-amber-400" /> {t(lang, 'settings.controlsTitle')}
             </h2>
 
-            <div className="grid grid-cols-3 gap-2.5">
-              {(['keyboard', 'touch', 'gyro'] as const).map((mode) => (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+              {(['keyboard', 'mouse', 'touch', 'joystick', 'gamepad', 'gyro'] as const).map((mode) => (
                 <button
                   key={mode}
                   onClick={() => onUpdateProfile({ controlsMode: mode })}
                   className={`py-2.5 px-2 rounded-lg text-xs font-bold border transition text-center ${
                     profile.controlsMode === mode
-                      ? 'bg-zinc-950 text-amber-400 border-amber-500'
+                      ? 'bg-zinc-950 text-amber-400 border-amber-500 shadow-sm shadow-amber-500/20'
                       : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-600'
                   }`}
                 >
-                  {mode === 'keyboard' ? 'Teclado' : mode === 'touch' ? 'Touch Virtual' : 'Giroscópio'}
+                  {mode === 'keyboard'
+                    ? t(lang, 'settings.controlsKeyboard')
+                    : mode === 'mouse'
+                    ? t(lang, 'settings.controlsMouse')
+                    : mode === 'touch'
+                    ? t(lang, 'settings.controlsTouch')
+                    : mode === 'joystick'
+                    ? t(lang, 'settings.controlsJoystick')
+                    : mode === 'gamepad'
+                    ? t(lang, 'settings.controlsGamepad')
+                    : t(lang, 'settings.controlsGyro')}
                 </button>
               ))}
             </div>
@@ -414,7 +475,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 disabled={isDriveSyncing}
                 onClick={handleSaveDrive}
-                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs transition disabled:opacity-60"
+                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#b3893b] hover:bg-[#c29747] text-zinc-950 font-bold text-xs transition disabled:opacity-60"
               >
                 <Cloud className="w-4 h-4" />
                 <span>Salvar na Nuvem</span>
@@ -436,13 +497,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               type="button"
               onClick={() => {
                 onExportBackup?.();
-                setBackupNotice('Backup .JSON baixado. Guarde no seu computador.');
+                setBackupNotice(t(lang, 'settings.exportSave'));
                 setTimeout(() => setBackupNotice(null), 3500);
               }}
               className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-300 transition"
             >
               <Download className="w-3.5 h-3.5 text-amber-400" />
-              <span>Exportar .JSON</span>
+              <span>{t(lang, 'settings.exportSave')}</span>
             </button>
             <button
               type="button"
@@ -450,7 +511,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-300 transition"
             >
               <Upload className="w-3.5 h-3.5 text-amber-400" />
-              <span>Importar .JSON</span>
+              <span>{t(lang, 'settings.importSave')}</span>
             </button>
             <input
               ref={fileInputRef}

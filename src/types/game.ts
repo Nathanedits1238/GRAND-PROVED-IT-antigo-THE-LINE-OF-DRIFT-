@@ -1,8 +1,26 @@
+export type GameLanguage = 'pt' | 'en' | 'es' | 'ko' | 'zh';
 export type MapId = 'the_jounnte' | 'the_chamed' | 'the_laymed';
-export type LocomotionMode = 'car' | 'motorcycle' | 'bicycle' | 'skateboard' | 'on_foot';
+export type LocomotionMode = 'car' | 'motorcycle' | 'bicycle' | 'skateboard' | 'on_foot' | 'train_steam' | 'train_electric';
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+export type CameraMode = 'chase' | 'far' | 'hood' | 'cinematic';
 export type DifficultyLevel = 'iniciante' | 'amador' | 'medio' | 'alta' | 'profissional';
-export type HudStyleId = 'tactical' | 'racing_pro' | 'minimal' | 'retro_led' | 'modern' | 'arcade' | string;
+export type HudStyleId = 'tactical' | 'racing_pro' | 'minimal' | 'retro_led' | 'manual' | 'modern' | 'arcade' | string;
+
+export interface ManualHudConfig {
+  baseStyle: 'tactical' | 'racing_pro' | 'minimal' | 'retro_led';
+  showPoliceHeat: boolean;
+  showZoneAudio: boolean;
+  showDriftScore: boolean;
+  showMinimap: boolean;
+  showSpeedometer: boolean;
+  showHealthBar: boolean;
+  showNitroBar: boolean;
+  showVehicleActions: boolean;
+  showControlsHint: boolean;
+  accentColor: string;
+  opacity: number;
+  scale: number;
+}
 
 export interface DifficultyPresetConfig {
   id: DifficultyLevel;
@@ -51,13 +69,97 @@ export interface GpsWaypoint {
   description: string;
 }
 
+export type InventorySlotCategory =
+  | 'weapon_primary'
+  | 'common'
+  | 'fuel_tank'
+  | 'nitro_tank'
+  | 'handheld'
+  | 'physical_map'
+  | 'weapon_secondary'
+  | 'weapon_mod'
+  | 'bag_extra';
+
+export type HandheldVisualKind =
+  | 'none'
+  | 'pistol'
+  | 'smg'
+  | 'shotgun'
+  | 'rifle'
+  | 'crowbar'
+  | 'flashlight'
+  | 'coffee'
+  | 'briefcase'
+  | 'radio'
+  | 'fuel_can'
+  | 'nitro_can'
+  | 'medkit'
+  | 'power_bank'
+  | 'physical_map'
+  | 'ammo_box'
+  | 'silencer'
+  | 'scope'
+  | 'bag';
+
+export interface InventoryItemDef {
+  id: string;
+  name: string;
+  shortName: string;
+  slotCategory: InventorySlotCategory;
+  preferredSlot: number; // 1..8
+  description: string;
+  stackable: boolean;
+  maxStack: number;
+  handheldVisual: HandheldVisualKind;
+  weaponDamage?: number;
+  weaponRange?: number;
+  ammoPerUse?: number;
+  isBagExpansion?: boolean;
+  batteryRestore?: number;
+  fuelRestore?: number;
+  nitroRestore?: number;
+  healthRestore?: number;
+  ammoGrant?: number;
+  modType?: 'ammo' | 'silencer' | 'scope' | 'extended_mag';
+}
+
+export interface InventorySlotState {
+  slotIndex: number; // 1..10
+  category: InventorySlotCategory;
+  label: string;
+  unlocked: boolean;
+  itemId: string | null;
+  quantity: number;
+}
+
+export interface InventorySnapshot {
+  slots: InventorySlotState[];
+  activeSlot: number; // 1..10
+  bagUnlocked: boolean;
+  ammoCount: number;
+  hasSilencer: boolean;
+  hasScope: boolean;
+  hasExtendedMag: boolean;
+  flashlightOn: boolean;
+}
+
+export interface NearbyPickupInfo {
+  id: string;
+  itemId: string;
+  name: string;
+  slotIndex: number;
+  category: InventorySlotCategory;
+  distance: number;
+}
+
 export interface PhoneShopItem {
   id: string;
   name: string;
   category: 'boost' | 'gear';
   price: number;
   description: string;
-  effect: 'nitro' | 'repair' | 'radar' | 'cosmetic';
+  effect: 'nitro' | 'repair' | 'radar' | 'cosmetic' | 'inventory_item';
+  grantItemId?: string;
 }
 
 export type AccessibleLocationType =
@@ -70,7 +172,15 @@ export type AccessibleLocationType =
   | 'bunker'
   | 'parking_garage'
   | 'destructible_building'
-  | 'nightclub';
+  | 'nightclub'
+  | 'house'
+  | 'skyscraper'
+  | 'police_station'
+  | 'fire_station'
+  | 'hospital'
+  | 'bank'
+  | 'cafe_diner'
+  | 'pharmacy';
 
 export interface WoodenRampSpec {
   minX: number;
@@ -98,6 +208,8 @@ export interface AccessibleLocationDef {
   id: string;
   mapId: MapId;
   type: AccessibleLocationType;
+  houseStyle?: 'modern' | 'forest' | 'adobe';
+  floors?: number;
   name: string;
   shortSign: string;
   subtitle: string;
@@ -150,6 +262,12 @@ export interface NearbyVehiclePrompt {
   distance: number;
 }
 
+export interface NearbyBenchInfo {
+  id: string;
+  label: string;
+  distance: number;
+}
+
 export type PhotoFilterId = 'none' | 'cyberpunk' | 'vintage' | 'noir' | 'vibrant' | 'dramatic';
 
 export interface PhotoCameraState {
@@ -187,6 +305,53 @@ export interface GameMapInfo {
   accentColor: string;
 }
 
+export type CareerTraitId = 'calm' | 'madness' | 'technique' | 'adrenaline' | 'endurance' | 'stealth';
+
+export type CareerTraits = Record<CareerTraitId, number>;
+
+export interface CareerBehaviorStats {
+  calmDriveSeconds: number;
+  highSpeedSeconds: number;
+  driftSeconds: number;
+  onFootSeconds: number;
+  stealthSeconds: number;
+  pedestriansHit: number;
+  vehiclesRammed: number;
+  propsSmashed: number;
+  escapesCompleted: number;
+}
+
+export interface CareerTraitMilestone {
+  trait: CareerTraitId;
+  label: string;
+  level: number;
+  isWarning?: boolean;
+  timestamp: number;
+}
+
+export interface DailyRewardTier {
+  day: number;
+  cash: number;
+  rep: number;
+  isMilestone?: boolean;
+}
+
+export interface DailyCheckInRecord {
+  date: string;
+  cycleDay: number;
+  cashAwarded: number;
+  repAwarded: number;
+  claimedAt: number;
+}
+
+export interface DailyCheckInState {
+  lastClaimDate: string | null;
+  streak: number;
+  cycleDay: number;
+  totalClaims: number;
+  history: DailyCheckInRecord[];
+}
+
 export interface PlayerProfile {
   name: string;
   nickname: string;
@@ -197,30 +362,46 @@ export interface PlayerProfile {
   selectedTrackId: MapId;
   selectedLocomotion?: LocomotionMode;
   hudStyle?: HudStyleId;
+  manualHud?: ManualHudConfig;
   character?: CharacterProfileConfig;
   careerCreated?: boolean;
+  careerTraits?: CareerTraits;
+  careerBehavior?: CareerBehaviorStats;
   visitedMaps?: MapId[];
   visitedLocations?: string[];
   purchasedItems?: string[];
   tutorialCompleted?: boolean;
   cloudAccountEmail?: string;
+  dailyCheckIn?: DailyCheckInState;
   careerWins: number;
   totalEscapes: number;
   copsDestroyed: number;
   storyChapter: number;
-  controlsMode: 'touch' | 'gyro' | 'keyboard';
+  controlsMode: 'touch' | 'joystick' | 'gamepad' | 'keyboard' | 'mouse' | 'gyro';
   soundVolume: number;
   musicVolume: number;
   gyroSensitivity: number;
   graphicsQuality: GraphicsQuality;
   difficulty?: DifficultyLevel;
+  storyEnding?: string;
+  language?: GameLanguage;
 }
+
+export type VehicleCategory =
+  | 'jdm'
+  | 'muscle'
+  | 'super'
+  | 'police'
+  | 'motorcycle'
+  | 'bicycle'
+  | 'skateboard';
 
 export interface Vehicle {
   id: string;
   name: string;
-  category: 'jdm' | 'muscle' | 'super' | 'police';
+  category: VehicleCategory;
   price: number;
+  requiredLevel: number;
   topSpeed: number;
   acceleration: number;
   handling: number;
@@ -248,7 +429,113 @@ export interface StoryChapterModel {
   voiceAudioSrc?: string;
   targetDriftScore?: number;
   targetHeatLevel?: number;
+  targetSpeedKmh?: number;
+  objectiveType?: 'drift' | 'escape' | 'mansion' | 'speed_and_escape' | 'cinematic';
   mapId?: MapId;
+}
+
+export interface StoryEndingModel {
+  id: 'true' | 'good' | 'bad' | 'false';
+  title: string;
+  subtitle: string;
+  description: string;
+  consequences: string;
+}
+
+export interface CareerChapterModel {
+  id: number;
+  title: string;
+  subtitle: string;
+  briefing: string;
+  objectiveText: string;
+  rewardCash: number;
+  rewardRep: number;
+  unlocked: boolean;
+  completed: boolean;
+  mapId: MapId;
+  targetHeatLevel: number;
+  objectiveType: 'drift' | 'escape' | 'mansion_and_drift' | 'speed_and_escape';
+  targetDriftScore?: number;
+  targetSpeedKmh?: number;
+}
+
+export type CutsceneMode = 'story' | 'career';
+export type CutscenePhase = 'intro' | 'outro';
+
+export type CutsceneCameraStyle =
+  | 'low_hero_sweep'
+  | 'closeup_player'
+  | 'two_shot_banter'
+  | 'police_standoff'
+  | 'overhead_reveal'
+  | 'mansion_showdown'
+  | 'desert_horizon'
+  | 'victory_orbit';
+
+export type CutsceneActorAction =
+  | 'idle'
+  | 'walk'
+  | 'wave'
+  | 'anger'
+  | 'panic'
+  | 'pose'
+  | 'ragdoll_slip'
+  | 'sit_chill';
+
+export type CutsceneSfx =
+  | 'none'
+  | 'engine_rev'
+  | 'siren_chirp'
+  | 'comic_boing'
+  | 'horn_honk'
+  | 'radio_beep'
+  | 'victory_fanfare';
+
+export interface CutsceneBeat {
+  id: string;
+  durationSec: number;
+  speaker: string;
+  speakerRole: string;
+  line: string;
+  humorTag?: string;
+  cameraStyle: CutsceneCameraStyle;
+  playerAction: CutsceneActorAction;
+  companionAction?: CutsceneActorAction;
+  extraNpcAction?: CutsceneActorAction;
+  sfx?: CutsceneSfx;
+  revCar?: boolean;
+  flashPolice?: boolean;
+}
+
+export interface CutsceneScript {
+  id: string;
+  mode: CutsceneMode;
+  chapterId: number;
+  phase: CutscenePhase;
+  mapId: MapId;
+  chapterLabel: string;
+  sceneTitle: string;
+  anchor: 'spawn' | 'mansion' | 'avenue' | 'bridge';
+  companionRole?: 'luca' | 'miguel' | 'cop' | 'contractor' | 'tourist' | 'pedestrian';
+  extraNpcRole?: 'cop' | 'pedestrian' | 'miguel' | 'tourist';
+  beats: CutsceneBeat[];
+}
+
+export interface CutsceneTelemetryState {
+  active: boolean;
+  scriptId: string;
+  mode: CutsceneMode;
+  chapterId: number;
+  phase: CutscenePhase;
+  chapterLabel: string;
+  sceneTitle: string;
+  beatIndex: number;
+  totalBeats: number;
+  beatProgress: number;
+  speaker: string;
+  speakerRole: string;
+  line: string;
+  humorTag?: string;
 }
 
 export interface ChallengeModel {
@@ -347,3 +634,84 @@ export interface LeaderboardEntry {
   track: string;
   scoreNum?: number;
 }
+
+export type PedestrianBodyType =
+  | 'magro'
+  | 'medio'
+  | 'gordo'
+  | 'musculoso'
+  | 'atletico'
+  | 'robusto';
+
+export type PedestrianDisposition =
+  | 'neutral'
+  | 'friendly'
+  | 'hostile'
+  | 'scared'
+  | 'curious';
+
+export type PedestrianFaceExpression =
+  | 'neutral'
+  | 'happy'
+  | 'angry'
+  | 'scared'
+  | 'curious';
+
+export type DialogueTone =
+  | 'amigavel'
+  | 'brincalhao'
+  | 'pergunta'
+  | 'desculpa'
+  | 'grosseiro'
+  | 'ameaca';
+
+export interface SavedCustomDialogue {
+  id: string;
+  title: string;
+  playerLine: string;
+  tone: DialogueTone;
+  customNpcReply?: string;
+  createdAt: number;
+}
+
+export interface PedestrianMemoryRecord {
+  npcId: string;
+  name: string;
+  bodyType: PedestrianBodyType;
+  heightCm?: number;
+  disposition: PedestrianDisposition;
+  lastPlayerLine: string;
+  lastNpcReply: string;
+  lastTone: DialogueTone;
+  interactionCount: number;
+  respawnCount: number;
+  updatedAt: number;
+}
+
+export interface NearbyPedestrianInfo {
+  npcId: string;
+  name: string;
+  bodyType: PedestrianBodyType;
+  heightCm?: number;
+  disposition: PedestrianDisposition;
+  expression: PedestrianFaceExpression;
+  distance: number;
+  interactionCount: number;
+  respawnCount: number;
+  lastPlayerLine?: string;
+  lastNpcReply?: string;
+}
+
+export interface PedestrianBubbleState {
+  npcId: string;
+  name: string;
+  bodyType: PedestrianBodyType;
+  heightCm?: number;
+  disposition: PedestrianDisposition;
+  playerSaid?: string;
+  text: string;
+  isRemembered: boolean;
+  respawnCount: number;
+  expiresAt: number;
+}
+
