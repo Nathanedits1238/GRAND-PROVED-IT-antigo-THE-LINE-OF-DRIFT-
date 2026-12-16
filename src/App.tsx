@@ -9,6 +9,7 @@ import { ChallengesScreen } from './components/ChallengesScreen';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
 import { AchievementsScreen } from './components/AchievementsScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { WorkspaceHubScreen } from './components/WorkspaceHubScreen';
 import { GamePlayScreen } from './components/GamePlayScreen';
 import {
   INITIAL_PROFILE,
@@ -21,7 +22,14 @@ import {
   DEFAULT_CHARACTER,
   DEFAULT_MANUAL_HUD,
   DEFAULT_CAREER_TRAITS,
-  DEFAULT_CAREER_BEHAVIOR
+  DEFAULT_CAREER_BEHAVIOR,
+  HUD_BUTTON_SCALE_MAX,
+  HUD_BUTTON_SCALE_MIN,
+  GYRO_SENS_MAX,
+  GYRO_SENS_MIN,
+  STEERING_DEADZONE_MAX,
+  STEERING_DEADZONE_MIN,
+  EASTER_EGG_META
 } from './data/gameData';
 import {
   PlayerProfile,
@@ -35,6 +43,8 @@ import {
   PhoneShopItem,
   GraphicsQuality,
   HudStyleId,
+  HudButtonId,
+  HudButtonScales,
   CharacterProfileConfig,
   ServerModeId,
   DifficultyLevel,
@@ -42,7 +52,10 @@ import {
   CareerTraits,
   CareerBehaviorStats,
   CutsceneMode,
-  GameLanguage
+  GameLanguage,
+  DailyMission,
+  FreeRoamCharacterId,
+  EasterEggId
 } from './types/game';
 import { detectDeviceGraphicsCapability } from './utils/deviceCapabilities';
 import { normalizeLanguage, setGlobalLanguage, t, localizeMapInfo } from './i18n/translations';
@@ -52,11 +65,26 @@ import {
   DailyCheckInClaimResult,
   normalizeDailyCheckIn
 } from './utils/dailyCheckIn';
+import {
+  applyDailyMissionProgress,
+  claimDailyMissionBonusReward,
+  claimDailyMissionReward,
+  ensureDailyMissions,
+  normalizeDailyMissions,
+  rerollDailyMission
+} from './utils/dailyMissions';
 
 const VALID_MAP_IDS: MapId[] = ['the_jounnte', 'the_chamed', 'the_laymed'];
 const VALID_GRAPHICS: GraphicsQuality[] = ['low', 'medium', 'high', 'ultra'];
 const VALID_HUD_STYLES: HudStyleId[] = ['tactical', 'racing_pro', 'minimal', 'retro_led', 'manual'];
 const VALID_DIFFICULTIES: DifficultyLevel[] = ['iniciante', 'amador', 'medio', 'alta', 'profissional'];
+const VALID_FREE_ROAM_CHARS: FreeRoamCharacterId[] = ['miguel', 'luca', 'alan'];
+
+function normalizeFreeRoamCharacterId(value: unknown): FreeRoamCharacterId {
+  return typeof value === 'string' && VALID_FREE_ROAM_CHARS.includes(value as FreeRoamCharacterId)
+    ? (value as FreeRoamCharacterId)
+    : 'miguel';
+}
 
 function normalizeDifficulty(value: unknown): DifficultyLevel {
   return typeof value === 'string' && VALID_DIFFICULTIES.includes(value as DifficultyLevel)
@@ -91,9 +119,15 @@ function normalizeHudStyle(value: unknown): HudStyleId {
 
 function normalizeCharacter(value: unknown): CharacterProfileConfig {
   if (value && typeof value === 'object') {
+    const raw = value as Partial<CharacterProfileConfig>;
     return {
       ...DEFAULT_CHARACTER,
-      ...(value as Partial<CharacterProfileConfig>)
+      ...raw,
+      jacketStyle: raw.jacketStyle ?? DEFAULT_CHARACTER.jacketStyle,
+      jacketFinish: raw.jacketFinish ?? DEFAULT_CHARACTER.jacketFinish,
+      accentColor: typeof raw.accentColor === 'string' ? raw.accentColor : DEFAULT_CHARACTER.accentColor,
+      gloves: raw.gloves ?? DEFAULT_CHARACTER.gloves,
+      emblem: raw.emblem ?? DEFAULT_CHARACTER.emblem
     };
   }
   return DEFAULT_CHARACTER;
@@ -107,6 +141,59 @@ function normalizeManualHud(value: unknown): ManualHudConfig {
     };
   }
   return DEFAULT_MANUAL_HUD;
+}
+
+const VALID_HUD_BUTTON_IDS: HudButtonId[] = [
+  'hudStyle',
+  'audio',
+  'inventory',
+  'phone',
+  'pause',
+  'vehicleAction',
+  'enterLocation',
+  'pickupItem',
+  'benchSit',
+  'npcDialogue',
+  'photoMode',
+  'steerLeft',
+  'steerRight',
+  'accelerate',
+  'brake',
+  'driftJump',
+  'nitroSprint',
+  'joystick',
+  'dpad',
+  'layoutSwitcher'
+];
+
+function normalizeHudButtonScales(value: unknown): HudButtonScales {
+  if (!value || typeof value !== 'object') return {};
+  const raw = value as Record<string, unknown>;
+  const normalized: HudButtonScales = {};
+  for (const id of VALID_HUD_BUTTON_IDS) {
+    const val = raw[id];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const clamped = Math.round(Math.max(HUD_BUTTON_SCALE_MIN, Math.min(HUD_BUTTON_SCALE_MAX, val)) * 100) / 100;
+      if (Math.abs(clamped - 1) > 0.005) {
+        normalized[id] = clamped;
+      }
+    }
+  }
+  return normalized;
+}
+
+function normalizeGyroSensitivity(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.round(Math.max(GYRO_SENS_MIN, Math.min(GYRO_SENS_MAX, value)) * 100) / 100;
+  }
+  return INITIAL_PROFILE.gyroSensitivity;
+}
+
+function normalizeSteeringDeadzone(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.round(Math.max(STEERING_DEADZONE_MIN, Math.min(STEERING_DEADZONE_MAX, value)) * 100) / 100;
+  }
+  return INITIAL_PROFILE.steeringDeadzone ?? 0.1;
 }
 
 function normalizeCareerTraits(value: unknown): CareerTraits {
@@ -151,8 +238,22 @@ export const App: React.FC = () => {
   const [profile, setProfile] = useState<PlayerProfile>(() => {
     try {
       const saved = localStorage.getItem('lod_profile');
-      if (!saved) return INITIAL_PROFILE;
+      if (!saved) {
+        return {
+          ...INITIAL_PROFILE,
+          saveStartedAt: new Date().toISOString(),
+          discoveredEasterEggs: [],
+          dailyMissions: normalizeDailyMissions(undefined, INITIAL_PROFILE.repLevel)
+        };
+      }
       const parsed = JSON.parse(saved);
+      const safeSaveStartedAt =
+        typeof parsed?.saveStartedAt === 'string' && parsed.saveStartedAt.trim().length > 0
+          ? parsed.saveStartedAt
+          : new Date().toISOString();
+      const safeDiscoveredEasterEggs = Array.isArray(parsed?.discoveredEasterEggs)
+        ? parsed.discoveredEasterEggs.filter((x: unknown): x is string => typeof x === 'string')
+        : [];
       const safeRepPoints =
         typeof parsed?.repPoints === 'number' && Number.isFinite(parsed.repPoints)
           ? Math.max(0, parsed.repPoints)
@@ -167,6 +268,8 @@ export const App: React.FC = () => {
       return {
         ...INITIAL_PROFILE,
         ...parsed,
+        saveStartedAt: safeSaveStartedAt,
+        discoveredEasterEggs: safeDiscoveredEasterEggs,
         repPoints: safeRepPoints,
         repLevel: safeRepLevel,
         selectedTrackId: normalizeMapId(parsed?.selectedTrackId),
@@ -175,14 +278,24 @@ export const App: React.FC = () => {
         difficulty: normalizeDifficulty(parsed?.difficulty),
         hudStyle: normalizeHudStyle(parsed?.hudStyle),
         manualHud: normalizeManualHud(parsed?.manualHud),
+        hudButtonScales: normalizeHudButtonScales(parsed?.hudButtonScales),
+        gyroSensitivity: normalizeGyroSensitivity(parsed?.gyroSensitivity),
+        steeringDeadzone: normalizeSteeringDeadzone(parsed?.steeringDeadzone),
         character: normalizeCharacter(parsed?.character),
+        freeRoamCharacterId: normalizeFreeRoamCharacterId(parsed?.freeRoamCharacterId),
         careerTraits: normalizeCareerTraits(parsed?.careerTraits),
         careerBehavior: normalizeCareerBehavior(parsed?.careerBehavior),
         dailyCheckIn: normalizeDailyCheckIn(parsed?.dailyCheckIn),
+        dailyMissions: normalizeDailyMissions(parsed?.dailyMissions, safeRepLevel),
         language: normalizeLanguage(parsed?.language)
       };
     } catch {
-      return INITIAL_PROFILE;
+      return {
+        ...INITIAL_PROFILE,
+        saveStartedAt: new Date().toISOString(),
+        discoveredEasterEggs: [],
+        dailyMissions: normalizeDailyMissions(undefined, INITIAL_PROFILE.repLevel)
+      };
     }
   });
 
@@ -232,7 +345,7 @@ export const App: React.FC = () => {
       const saved = localStorage.getItem('lod_chapters');
       if (!saved) return STORY_CHAPTERS;
       const parsed = JSON.parse(saved) as StoryChapterModel[];
-      return STORY_CHAPTERS.map((base) => {
+      const hydrated = STORY_CHAPTERS.map((base) => {
         const match = parsed.find((c) => c.id === base.id);
         return match
           ? {
@@ -245,6 +358,9 @@ export const App: React.FC = () => {
             }
           : base;
       });
+      return hydrated.map((ch, idx) =>
+        idx > 0 && hydrated[idx - 1]?.completed ? { ...ch, unlocked: true } : ch
+      );
     } catch {
       return STORY_CHAPTERS;
     }
@@ -299,6 +415,8 @@ export const App: React.FC = () => {
     worldTime?: string;
     worldWeather?: string;
     isTutorial?: boolean;
+    isTrainingFree?: boolean;
+    disablePolice?: boolean;
     chapterId?: number;
     careerChapterId?: number;
     challengeId?: number;
@@ -455,6 +573,25 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleDiscoverEasterEgg = useCallback((eggId: EasterEggId): boolean => {
+    let newlyFound = false;
+    setProfile((prev) => {
+      const existing = prev.discoveredEasterEggs ?? [];
+      if (existing.includes(eggId)) return prev;
+      newlyFound = true;
+      const meta = EASTER_EGG_META[eggId];
+      const nextRep = prev.repPoints + 250;
+      return {
+        ...prev,
+        discoveredEasterEggs: [...existing, eggId],
+        cash: prev.cash + (meta?.rewardCash ?? 1500),
+        repPoints: nextRep,
+        repLevel: Math.max(prev.repLevel, computeRepLevel(nextRep))
+      };
+    });
+    return newlyFound;
+  }, []);
+
   const handleClaimDailyCheckIn = useCallback((): DailyCheckInClaimResult => {
     const preview = claimDailyCheckIn(profile);
     if (preview.claimed) {
@@ -462,6 +599,77 @@ export const App: React.FC = () => {
     }
     return preview;
   }, [profile]);
+
+  const handleClaimDailyMission = useCallback(
+    (missionId: string) => {
+      const preview = claimDailyMissionReward(profile, missionId);
+      if (preview.claimed) {
+        setProfile((prev) => claimDailyMissionReward(prev, missionId).updatedProfile);
+      }
+      return {
+        claimed: preview.claimed,
+        cashAwarded: preview.cashAwarded,
+        repAwarded: preview.repAwarded
+      };
+    },
+    [profile]
+  );
+
+  const handleClaimDailyMissionBonus = useCallback(() => {
+    const preview = claimDailyMissionBonusReward(profile);
+    if (preview.claimed) {
+      setProfile((prev) => claimDailyMissionBonusReward(prev).updatedProfile);
+    }
+    return {
+      claimed: preview.claimed,
+      cashAwarded: preview.cashAwarded,
+      repAwarded: preview.repAwarded
+    };
+  }, [profile]);
+
+  const handleRerollDailyMission = useCallback(
+    (missionId: string): boolean => {
+      const current = ensureDailyMissions(profile.dailyMissions, profile.repLevel);
+      const preview = rerollDailyMission(current, missionId, profile.repLevel);
+      if (!preview.rerolled) return false;
+      setProfile((prev) => {
+        const latest = ensureDailyMissions(prev.dailyMissions, prev.repLevel);
+        const res = rerollDailyMission(latest, missionId, prev.repLevel);
+        return res.rerolled ? { ...prev, dailyMissions: res.state } : prev;
+      });
+      return true;
+    },
+    [profile.dailyMissions, profile.repLevel]
+  );
+
+  const handleUpdateDailyMissionProgress = useCallback((progressById: Record<string, number>) => {
+    setProfile((prev) => {
+      const current = ensureDailyMissions(prev.dailyMissions, prev.repLevel);
+      const res = applyDailyMissionProgress(current, progressById);
+      if (!res.changed) return prev;
+      return {
+        ...prev,
+        dailyMissions: res.state
+      };
+    });
+  }, []);
+
+  const handleStartDailyMission = useCallback(
+    (mission: DailyMission) => {
+      const targetMap = mission.mapId === 'any' ? profile.selectedTrackId : mission.mapId;
+      recordVisitedMap(targetMap);
+      setGameplaySession({
+        heatLevel: mission.recommendedHeat ?? 1,
+        mapId: targetMap,
+        locomotionMode: selectedLocomotion,
+        isTutorial: false,
+        returnScreen: 'title',
+        runKey: Date.now()
+      });
+      setCurrentScreen('gameplay');
+    },
+    [profile.selectedTrackId, recordVisitedMap]
+  );
 
   const handleSelectMap = (mapId: MapId) => {
     recordVisitedMap(mapId);
@@ -536,9 +744,16 @@ export const App: React.FC = () => {
             : 1,
           computeRepLevel(safeRepPoints)
         );
-        setProfile({
+        setProfile((prev) => ({
           ...INITIAL_PROFILE,
           ...parsed.profile,
+          saveStartedAt:
+            typeof parsed.profile.saveStartedAt === 'string' && parsed.profile.saveStartedAt.trim().length > 0
+              ? parsed.profile.saveStartedAt
+              : prev.saveStartedAt ?? new Date().toISOString(),
+          discoveredEasterEggs: Array.isArray(parsed.profile.discoveredEasterEggs)
+            ? parsed.profile.discoveredEasterEggs.filter((x: unknown): x is string => typeof x === 'string')
+            : prev.discoveredEasterEggs ?? [],
           repPoints: safeRepPoints,
           repLevel: safeRepLevel,
           selectedTrackId: normalizeMapId(parsed.profile.selectedTrackId),
@@ -547,12 +762,17 @@ export const App: React.FC = () => {
           difficulty: normalizeDifficulty(parsed.profile.difficulty),
           hudStyle: normalizeHudStyle(parsed.profile.hudStyle),
           manualHud: normalizeManualHud(parsed.profile.manualHud),
+          hudButtonScales: normalizeHudButtonScales(parsed.profile.hudButtonScales),
+          gyroSensitivity: normalizeGyroSensitivity(parsed.profile.gyroSensitivity),
+          steeringDeadzone: normalizeSteeringDeadzone(parsed.profile.steeringDeadzone),
           character: normalizeCharacter(parsed.profile.character),
+          freeRoamCharacterId: normalizeFreeRoamCharacterId(parsed.profile.freeRoamCharacterId),
           careerTraits: normalizeCareerTraits(parsed.profile.careerTraits),
           careerBehavior: normalizeCareerBehavior(parsed.profile.careerBehavior),
           dailyCheckIn: normalizeDailyCheckIn(parsed.profile.dailyCheckIn),
+          dailyMissions: normalizeDailyMissions(parsed.profile.dailyMissions, safeRepLevel),
           language: normalizeLanguage(parsed.profile.language)
-        });
+        }));
       }
       if (Array.isArray(parsed?.vehicles)) {
         setVehicles(mergeVehiclesWithDefaults(parsed.vehicles));
@@ -642,6 +862,12 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleUpdateVehicleCustomization = (carId: string, patch: Partial<Vehicle>) => {
+    setVehicles((prev) =>
+      prev.map((c) => (c.id === carId ? { ...c, ...patch } : c))
+    );
+  };
+
   const handleStartChapter = (chapter: StoryChapterModel) => {
     const targetMap = chapter.mapId ?? profile.selectedTrackId;
     recordVisitedMap(targetMap);
@@ -721,8 +947,8 @@ export const App: React.FC = () => {
           })
         );
 
-        // If this is the final story chapter (id 3), automatically determine and assign ending based on player choices/stats
-        if (chapterId === 3 || chapterId >= chapters.length) {
+        // If this is the final story chapter, automatically determine and assign ending based on player choices/stats
+        if (chapterId >= chapters.length) {
           const madness = profile.careerTraits?.madness || 0;
           const cops = profile.copsDestroyed || 0;
           const cash = profile.cash;
@@ -887,6 +1113,25 @@ export const App: React.FC = () => {
                     mapId: 'the_chamed',
                     locomotionMode: selectedLocomotion,
                     isTutorial: true,
+                    isTrainingFree: false,
+                    disablePolice: true,
+                    isCareer: false,
+                    returnScreen: 'title',
+                    runKey: Date.now()
+                  });
+                  setCurrentScreen('gameplay');
+                  return;
+                }
+                if (route === 'training_free') {
+                  setGameplaySession({
+                    heatLevel: 0,
+                    mapId: profile.selectedTrackId,
+                    locomotionMode: selectedLocomotion,
+                    isTutorial: false,
+                    isTrainingFree: true,
+                    disablePolice: true,
+                    isCareer: false,
+                    returnScreen: 'title',
                     runKey: Date.now()
                   });
                   setCurrentScreen('gameplay');
@@ -898,6 +1143,10 @@ export const App: React.FC = () => {
                     mapId: profile.selectedTrackId,
                     locomotionMode: selectedLocomotion,
                     isTutorial: false,
+                    isTrainingFree: false,
+                    disablePolice: false,
+                    isCareer: false,
+                    returnScreen: 'title',
                     runKey: Date.now()
                   });
                 }
@@ -908,7 +1157,14 @@ export const App: React.FC = () => {
               onSelectMap={handleSelectMap}
               onSelectDifficulty={(difficulty) => setProfile((p) => ({ ...p, difficulty }))}
               onSelectLanguage={(language) => setProfile((p) => ({ ...p, language }))}
+              onSelectFreeRoamCharacter={(freeRoamCharacterId) =>
+                setProfile((p) => ({ ...p, freeRoamCharacterId }))
+              }
               onClaimDailyCheckIn={handleClaimDailyCheckIn}
+              onStartDailyMission={handleStartDailyMission}
+              onClaimDailyMission={handleClaimDailyMission}
+              onClaimDailyMissionBonus={handleClaimDailyMissionBonus}
+              onRerollDailyMission={handleRerollDailyMission}
             />
           )}
 
@@ -959,6 +1215,8 @@ export const App: React.FC = () => {
               onUnlockCar={handleUnlockCar}
               onUpgradeCar={handleUpgradeCar}
               onUpdateColors={handleUpdateColors}
+              onUpdateVehicleCustomization={handleUpdateVehicleCustomization}
+              onUpdateProfile={(updates) => setProfile((p) => ({ ...p, ...updates }))}
             />
           )}
 
@@ -1000,6 +1258,14 @@ export const App: React.FC = () => {
               onImportBackup={handleImportBackup}
             />
           )}
+
+          {currentScreen === 'workspace' && (
+            <WorkspaceHubScreen
+              profile={profile}
+              onBack={() => setCurrentScreen('title')}
+              onUpdateProfile={(updates) => setProfile((p) => ({ ...p, ...updates }))}
+            />
+          )}
         </div>
       )}
 
@@ -1014,6 +1280,9 @@ export const App: React.FC = () => {
           worldTime={gameplaySession.worldTime as any}
           worldWeather={gameplaySession.worldWeather as any}
           isTutorial={gameplaySession.isTutorial}
+          isTrainingFree={gameplaySession.isTrainingFree}
+          disablePolice={gameplaySession.disablePolice}
+          isCareer={gameplaySession.isCareer}
           multiplayerCode={gameplaySession.multiplayerCode}
           multiplayerMode={gameplaySession.multiplayerMode}
           multiplayerServerName={gameplaySession.multiplayerServerName}
@@ -1050,6 +1319,7 @@ export const App: React.FC = () => {
           onAdjustCashRep={handleAdjustCashRep}
           onSelectHudStyle={(hudStyle) => setProfile((p) => ({ ...p, hudStyle }))}
           onUpdateManualHud={(manualHud) => setProfile((p) => ({ ...p, hudStyle: 'manual', manualHud }))}
+          onUpdateHudButtonScales={(hudButtonScales) => setProfile((p) => ({ ...p, hudButtonScales }))}
           onSelectGraphicsQuality={(graphicsQuality) => setProfile((p) => ({ ...p, graphicsQuality }))}
           onSelectLanguage={(language) => setProfile((p) => ({ ...p, language }))}
           onUpdateCareerProgression={(careerTraits, careerBehavior) =>
@@ -1063,6 +1333,8 @@ export const App: React.FC = () => {
               return { ...p, careerTraits, careerBehavior };
             })
           }
+          onUpdateDailyMissionProgress={handleUpdateDailyMissionProgress}
+          onDiscoverEasterEgg={handleDiscoverEasterEgg}
         />
       )}
 

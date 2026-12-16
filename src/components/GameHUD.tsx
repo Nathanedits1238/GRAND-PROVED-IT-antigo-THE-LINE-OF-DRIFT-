@@ -8,9 +8,11 @@ import {
   CITY_WORLD_LIMIT
 } from '../game/threeEngine';
 import { audioEngine, CityEnvironment } from '../audio/audioEngine';
-import { THEME_MUSIC_URL, TUTORIAL_AUDIO, ACCESSIBLE_LOCATIONS, HUD_STYLES, DEFAULT_MANUAL_HUD } from '../data/gameData';
+import { THEME_MUSIC_URL, TUTORIAL_AUDIO, ACCESSIBLE_LOCATIONS, HUD_STYLES, DEFAULT_MANUAL_HUD, HUD_BUTTON_SCALE_MIN, HUD_BUTTON_SCALE_MAX } from '../data/gameData';
 import {
   HudStyleId,
+  HudButtonId,
+  HudButtonScales,
   MapId,
   PhoneShopItem,
   PlayerProfile,
@@ -48,6 +50,7 @@ import {
   Key,
   Pause,
   Flame,
+  Shield,
   ShieldAlert,
   Award,
   Zap,
@@ -110,6 +113,7 @@ interface GameHUDProps {
   onRestart?: () => void;
   controlsMode?: PlayerProfile['controlsMode'];
   isTutorial?: boolean;
+  isTrainingFree?: boolean;
   tutorialState?: TutorialProgressState;
   onPurchasePhoneItem: (item: PhoneShopItem) => boolean;
   onPayToll: (amount: number) => boolean;
@@ -120,6 +124,7 @@ interface GameHUDProps {
   onEnterLocation?: (locationId: string) => void;
   onSelectHudStyle?: (hudStyle: HudStyleId) => void;
   onUpdateManualHud?: (manualHud: ManualHudConfig) => void;
+  onUpdateHudButtonScales?: (scales: HudButtonScales) => void;
   onSelectGraphicsQuality?: (quality: GraphicsQuality) => void;
   onSelectLanguage?: (language: GameLanguage) => void;
   multiplayerCode?: string;
@@ -170,6 +175,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onRestart,
   controlsMode,
   isTutorial = false,
+  isTrainingFree = false,
   tutorialState,
   onPurchasePhoneItem,
   onPayToll,
@@ -180,6 +186,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onEnterLocation,
   onSelectHudStyle,
   onUpdateManualHud,
+  onUpdateHudButtonScales,
   onSelectGraphicsQuality,
   onSelectLanguage,
   multiplayerCode,
@@ -236,19 +243,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   };
 
   useEffect(() => {
-    if (isPlayerDeadOrBusted) {
+    if (isPlayerDeadOrBusted || telemetry.isPhotoMode) {
       resetJoystick();
       setPhoneOpen(false);
       setInventoryOpen(false);
       setPhysicalMapOpen(false);
       setDialogueModalOpen(false);
     }
-  }, [isPlayerDeadOrBusted]);
+  }, [isPlayerDeadOrBusted, telemetry.isPhotoMode]);
 
-  const updateJoystick = (clientX: number, clientY: number, centerX: number, centerY: number) => {
+  const updateJoystick = (clientX: number, clientY: number, centerX: number, centerY: number, maxRadius = 38) => {
     const dx = clientX - centerX;
     const dy = clientY - centerY;
-    const maxRadius = 38;
     const dist = Math.hypot(dx, dy);
     const clampedDist = Math.min(dist, maxRadius);
     const angle = Math.atan2(dy, dx);
@@ -261,8 +267,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     const normY = knobY / maxRadius;
 
     // Steering: in threeEngine, negative is right, positive is left
-    if (Math.abs(normX) > 0.12) {
-      engineRef.current.inputSteer = -normX;
+    const deadzone = Math.max(0, Math.min(0.35, profile.steeringDeadzone ?? 0.1));
+    const absNormX = Math.abs(normX);
+    if (absNormX > deadzone) {
+      const remappedX = Math.min(1, (absNormX - deadzone) / Math.max(0.05, 1 - deadzone));
+      engineRef.current.inputSteer = -Math.sign(normX) * remappedX;
     } else {
       engineRef.current.inputSteer = 0;
     }
@@ -292,7 +301,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     const centerY = rect.top + rect.height / 2;
     setJoystickPointerId(e.pointerId);
     setJoystickActive(true);
-    updateJoystick(e.clientX, e.clientY, centerX, centerY);
+    updateJoystick(e.clientX, e.clientY, centerX, centerY, rect.width * 0.31);
   };
 
   const handleJoystickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -300,7 +309,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const centerX = rect.left + rect.width / 2;
     const centerY = rect.top + rect.height / 2;
-    updateJoystick(e.clientX, e.clientY, centerX, centerY);
+    updateJoystick(e.clientX, e.clientY, centerX, centerY, rect.width * 0.31);
   };
 
   const handleJoystickPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -335,6 +344,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const manualAccentStyle: React.CSSProperties | undefined = isManualHud
     ? { color: manualHud.accentColor }
     : undefined;
+  const hudButtonScales: HudButtonScales = profile.hudButtonScales ?? {};
+  const getHudBtnScale = (id: HudButtonId): number => {
+    const raw = hudButtonScales[id];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
+    return Math.max(HUD_BUTTON_SCALE_MIN, Math.min(HUD_BUTTON_SCALE_MAX, raw));
+  };
+  const getHudBtnStyle = (id: HudButtonId): React.CSSProperties | undefined => {
+    const s = getHudBtnScale(id);
+    return Math.abs(s - 1) > 0.005 ? ({ zoom: s } as React.CSSProperties) : undefined;
+  };
+  const joyScale = getHudBtnScale('joystick');
+  const joyBasePx = Math.round(120 * joyScale);
+  const joyKnobPx = Math.round(48 * joyScale);
   const activeHudMeta = HUD_STYLES.find((h) => h.id === rawHudStyle) ?? HUD_STYLES[0];
   const mapBlocks = getMapBlocks(telemetry.mapId);
   const atlasZones = getAtlasZones();
@@ -408,7 +430,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         }
         return;
       }
-      if (telemetry.isPaused) return;
+      if (telemetry.isPaused || telemetry.isPhotoMode) return;
       if (e.key === 'i' || e.key === 'I') {
         audioEngine.playPhoneBeep();
         setPhoneOpen(false);
@@ -566,7 +588,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const completedStepsCount = tutorialSteps.filter((s) => s.done).length;
 
   return (
-    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 sm:p-4 select-none z-10">
+    <>
+      {!telemetry.isPhotoMode && (
+      <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 sm:p-4 select-none z-10">
       {/* Top Bar Adapted to Selected HUD Style */}
       {hudStyle === 'racing_pro' && (
         <div className="w-full flex flex-col gap-2">
@@ -613,6 +637,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   type="button"
                   onClick={cycleHudStyle}
+                  style={getHudBtnStyle('hudStyle')}
                   className="flex items-center gap-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-stone-200 text-[11px] font-bold px-2.5 py-1.5 rounded-lg transition whitespace-nowrap"
                   title="Alternar Estilo de HUD"
                 >
@@ -623,6 +648,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <button
                 type="button"
                 onClick={toggleAmbience}
+                style={getHudBtnStyle('audio')}
                 className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200"
               >
                 {ambienceOn ? <Volume2 className="w-3.5 h-3.5 text-[#d4a954]" /> : <VolumeX className="w-3.5 h-3.5 text-zinc-500" />}
@@ -630,6 +656,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <button
                 type="button"
                 onClick={toggleMusic}
+                style={getHudBtnStyle('audio')}
                 className={`p-1.5 rounded-lg border ${musicOn ? 'bg-zinc-900 text-[#d4a954] border-[#b3893b]/50' : 'bg-zinc-900 text-zinc-500 border-zinc-700'}`}
               >
                 <Music className="w-3.5 h-3.5" />
@@ -643,6 +670,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       setPhoneOpen(false);
                       setInventoryOpen((prev) => !prev);
                     }}
+                    style={getHudBtnStyle('inventory')}
                     className={`flex items-center gap-1 font-bold text-xs px-3 py-1.5 rounded-lg border transition whitespace-nowrap ${
                       inventoryOpen
                         ? 'bg-[#b3893b] text-zinc-950 border-[#d4a954]'
@@ -661,6 +689,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       setPhoneApp('home');
                       setPhoneOpen((prev) => !prev);
                     }}
+                    style={getHudBtnStyle('phone')}
                     className="flex items-center gap-1 bg-stone-200 hover:bg-stone-100 text-zinc-950 font-bold text-xs px-3 py-1.5 rounded-lg transition whitespace-nowrap"
                   >
                     <Smartphone className="w-3.5 h-3.5" />
@@ -674,6 +703,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       setInventoryOpen(false);
                       engineRef.current?.pauseGame();
                     }}
+                    style={getHudBtnStyle('pause')}
                     className="flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 font-bold text-xs px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-amber-500/70 transition whitespace-nowrap"
                   >
                     <Pause className="w-3.5 h-3.5 text-amber-400" />
@@ -699,13 +729,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <ShieldAlert className={`w-4 h-4 ${telemetry.isPolicePursuing ? 'text-amber-400' : 'text-zinc-400'}`} />
                 )}
                 <span className="text-xs font-mono font-bold text-zinc-100 tabular-nums">
-                  {hudVis.policeHeat && (isTutorial || telemetry.heatLevel === 0)
-                    ? 'TUTORIAL'
+                  {hudVis.policeHeat && isTutorial
+                    ? t(lang, 'title.tutorial').toUpperCase()
+                    : hudVis.policeHeat && isTrainingFree
+                    ? t(lang, 'training.freeNoPolice').toUpperCase()
                     : hudVis.policeHeat && telemetry.isPolicePursuing
                     ? `HEAT ${telemetry.heatLevel}`
                     : hudVis.zoneAudio
                     ? telemetry.zoneName
-                    : 'PASSIVO'}
+                    : t(lang, 'hud.heatClear')}
                 </span>
                 {hudVis.driftScore && telemetry.isDrifting && (
                   <span className="text-xs font-mono font-bold text-amber-400 tabular-nums" style={manualAccentStyle}>
@@ -733,10 +765,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {hudVis.zoneAudio && (
                   <div className="flex items-center gap-2 text-xs font-mono text-zinc-200">
                     <span className="text-red-300 font-bold">{telemetry.zoneName}</span>
-                    <button onClick={toggleAmbience} className="text-amber-400 hover:text-amber-300" title="Som Ambiente">
+                    <button onClick={toggleAmbience} style={getHudBtnStyle('audio')} className="text-amber-400 hover:text-amber-300" title="Som Ambiente">
                       {ambienceOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5 text-zinc-600" />}
                     </button>
-                    <button onClick={toggleMusic} className={musicOn ? 'text-red-400' : 'text-zinc-600'} title="Trilha Sonora">
+                    <button onClick={toggleMusic} style={getHudBtnStyle('audio')} className={musicOn ? 'text-red-400' : 'text-zinc-600'} title="Trilha Sonora">
                       <Music className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -745,7 +777,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )
           ) : hudStyle === 'tactical' ? (
             <>
-              {hudVis.policeHeat && (isTutorial || telemetry.heatLevel === 0 ? (
+              {hudVis.policeHeat && (isTutorial || isTrainingFree ? (
                 <div
                   style={manualCardStyle}
                   className="flex items-center gap-2 bg-zinc-900/95 border border-amber-500/50 px-3 py-1.5 rounded-lg shadow-lg pointer-events-auto"
@@ -753,10 +785,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <GraduationCap className="w-5 h-5 text-amber-400" style={manualAccentStyle} />
                   <div className="flex flex-col">
                     <span className="text-[10px] text-amber-400 font-bold uppercase tracking-wider" style={manualAccentStyle}>
-                      Modo Tutorial · Instrutor Alan
+                      {isTutorial
+                        ? `${t(lang, 'training.guidedTitle')} · Alan`
+                        : t(lang, 'training.advancedTitle')}
                     </span>
                     <span className="text-xs font-bold text-zinc-100">
-                      TREINO LIVRE (SEM PERSEGUIÇÃO)
+                      {isTutorial ? t(lang, 'title.tutorial').toUpperCase() : t(lang, 'training.freeNoPolice').toUpperCase()}
                     </span>
                   </div>
                 </div>
@@ -827,6 +861,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <div className="flex items-center gap-1">
                     <button
                       onClick={toggleAmbience}
+                      style={getHudBtnStyle('audio')}
                       className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition"
                       title="Alternar som ambiente da cidade"
                     >
@@ -834,6 +869,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     </button>
                     <button
                       onClick={toggleMusic}
+                      style={getHudBtnStyle('audio')}
                       className={`p-1.5 rounded transition border ${
                         musicOn ? 'bg-zinc-950 text-amber-400 border-amber-500/50' : 'bg-zinc-800 text-zinc-500 border-transparent'
                       }`}
@@ -882,7 +918,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <span className="text-[10px] font-bold text-[#d4a954] uppercase block">
                     Guia Interativo ({completedStepsCount}/{tutorialSteps.length})
                   </span>
-                  <h3 className="text-xs font-bold text-zinc-100">Tutorial do Alan & Celular GPI</h3>
+                  <h3 className="text-xs font-bold text-zinc-100">{t(lang, 'training.guidedTitle')} · Alan & GPI</h3>
                 </div>
                 <button
                   type="button"
@@ -957,13 +993,97 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
+          {/* Police Cruiser Disguise & Suspicion Indicator */}
+          {telemetry.isDrivingPoliceCruiser && (
+            <div
+              style={manualCardStyle}
+              className={`px-3 py-2 rounded-lg shadow-lg flex flex-col gap-1.5 w-64 border pointer-events-auto transition-colors ${
+                telemetry.policeDisguiseBlown
+                  ? 'bg-red-950/95 border-red-600/80'
+                  : telemetry.policeSuspicion >= 70
+                  ? 'bg-zinc-950/95 border-amber-500/80'
+                  : 'bg-zinc-950/95 border-sky-500/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span
+                  className={`flex items-center gap-1.5 ${
+                    telemetry.policeDisguiseBlown
+                      ? 'text-red-300'
+                      : telemetry.policeSuspicion >= 70
+                      ? 'text-amber-300'
+                      : 'text-sky-300'
+                  }`}
+                >
+                  {telemetry.policeDisguiseBlown ? (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Shield className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  {telemetry.policeDisguiseBlown
+                    ? 'DISFARCE DESMASCARADO'
+                    : 'DISFARCE POLICIAL ATIVO'}
+                </span>
+                {!telemetry.policeDisguiseBlown && (
+                  <span className="font-mono tabular-nums text-zinc-100 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-700">
+                    {Math.max(0, Math.ceil(telemetry.policeDisguiseRemainingSec))}s
+                  </span>
+                )}
+              </div>
+
+              {!telemetry.policeDisguiseBlown ? (
+                <>
+                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-300">
+                    <span>Suspeita da Patrulha</span>
+                    <span
+                      className={
+                        telemetry.policeSuspicion >= 75
+                          ? 'text-red-400 font-bold'
+                          : telemetry.policeSuspicion >= 40
+                          ? 'text-amber-300 font-bold'
+                          : 'text-sky-300'
+                      }
+                    >
+                      {telemetry.policeSuspicion}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-150 rounded-full ${
+                        telemetry.policeSuspicion >= 75
+                          ? 'bg-red-500'
+                          : telemetry.policeSuspicion >= 40
+                          ? 'bg-amber-400'
+                          : 'bg-sky-400'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, telemetry.policeSuspicion))}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] leading-tight text-zinc-300 truncate">
+                    {telemetry.policeSuspicionReason
+                      ? `⚠ ${telemetry.policeSuspicionReason}`
+                      : 'Dirija normalmente (≤105 km/h) para não levantar suspeitas'}
+                  </div>
+                </>
+              ) : (
+                <div className="text-[10px] leading-tight text-red-200">
+                  {telemetry.policeSuspicionReason || 'Viatura identificada como roubada no rádio'}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Escape Meter & Line-of-Sight indicator */}
           {(telemetry.escapeProgress > 0 || telemetry.isHiddenFromCops) && telemetry.heatLevel > 0 && (
             <div className="bg-zinc-900/95 border border-zinc-600 px-3 py-1.5 rounded-lg shadow-lg flex flex-col gap-1 w-60">
               <div className="flex justify-between items-center text-[11px] font-bold text-zinc-200">
                 <span className="flex items-center gap-1">
                   {telemetry.isHiddenFromCops && <EyeOff className="w-3.5 h-3.5" />}
-                  {telemetry.isHiddenFromCops ? 'FORA DE VISÃO — DESPISTANDO' : 'DESPISTANDO VIATURAS'}
+                  {telemetry.isDrivingPoliceCruiser && telemetry.policeDisguiseActive && !telemetry.policeDisguiseBlown
+                    ? 'INFILTRADO — EVADINDO CERCO'
+                    : telemetry.isHiddenFromCops
+                    ? 'FORA DE VISÃO — DESPISTANDO'
+                    : 'DESPISTANDO VIATURAS'}
                 </span>
                 <span>{telemetry.escapeProgress}%</span>
               </div>
@@ -1229,6 +1349,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   type="button"
                   onClick={cycleHudStyle}
+                  style={getHudBtnStyle('hudStyle')}
                   className="hidden sm:flex items-center gap-1.5 bg-zinc-900/95 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 hover:border-amber-500/70 font-bold text-xs px-3 py-2 rounded-lg shadow-lg transition whitespace-nowrap"
                   title="Trocar modelo de HUD"
                 >
@@ -1246,6 +1367,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       setPhoneOpen(false);
                       setInventoryOpen((prev) => !prev);
                     }}
+                    style={getHudBtnStyle('inventory')}
                     className={`flex items-center gap-1.5 font-bold text-xs px-3.5 py-2 rounded-lg shadow-lg border transition active:scale-95 whitespace-nowrap ${
                       inventoryOpen
                         ? 'bg-[#b3893b] text-zinc-950 border-[#d4a954]'
@@ -1269,6 +1391,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       setPhoneApp('home');
                       setPhoneOpen((prev) => !prev);
                     }}
+                    style={getHudBtnStyle('phone')}
                     className={`flex items-center gap-1.5 font-bold text-xs px-3.5 py-2 rounded-lg shadow-lg border transition active:scale-95 tabular-nums ${
                       (telemetry.phoneBattery ?? 100) <= 0
                         ? 'bg-red-950/90 text-red-200 border-red-700'
@@ -1291,6 +1414,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       setInventoryOpen(false);
                       engineRef.current?.pauseGame();
                     }}
+                    style={getHudBtnStyle('pause')}
                     className="flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 font-bold text-xs px-3.5 py-2 rounded-lg shadow-lg border border-zinc-700 hover:border-zinc-500 transition active:scale-95 whitespace-nowrap"
                   >
                     <Pause className="w-4 h-4 text-stone-300" />
@@ -1630,6 +1754,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 engineRef.current?.enterLocation(targetId);
                 onEnterLocation?.(targetId);
               }}
+              style={getHudBtnStyle('enterLocation')}
               className="px-3.5 py-2 rounded-lg bg-[#b3893b] hover:bg-[#c29747] text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 transition"
             >
               [E]
@@ -1670,6 +1795,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <button
                 type="button"
                 onClick={openDialogueModal}
+                style={getHudBtnStyle('npcDialogue')}
                 className="px-2.5 py-1 rounded-md bg-[#b3893b] hover:bg-[#c29747] text-zinc-950 text-[11px] font-bold transition"
               >
                 Responder (H)
@@ -1744,6 +1870,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 type="button"
                 disabled={telemetry.isFallen}
                 onClick={() => engineRef.current?.exitCurrentVehicle()}
+                style={getHudBtnStyle('vehicleAction')}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition border active:scale-95 ${
                   telemetry.isFallen
                     ? 'bg-zinc-900 text-zinc-600 border-zinc-800 cursor-not-allowed'
@@ -1752,7 +1879,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 title="Deixar veículo estacionado no local e andar a pé (Tecla F)"
               >
                 <LogOut className="w-4 h-4 text-amber-400/80" />
-                <span>{telemetry.locomotionMode.startsWith('train') ? 'Sair do Trem (F)' : 'Sair do Veículo (F)'}</span>
+                <span>
+                  {telemetry.locomotionMode.startsWith('train')
+                    ? 'Sair do Trem (F)'
+                    : telemetry.isDrivingPoliceCruiser
+                    ? 'Sair da Viatura (F)'
+                    : 'Sair do Veículo (F)'}
+                </span>
               </button>
               {telemetry.trainMode && (
                 <>
@@ -1775,6 +1908,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <button
                       type="button"
                       onClick={() => engineRef.current?.toggleNearbyRailroadSwitch()}
+                      style={getHudBtnStyle('vehicleAction')}
                       className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition border bg-zinc-800 hover:bg-zinc-700 text-stone-200 border-[#b3893b]/60 active:scale-95 cursor-pointer"
                       title="Alternar agulha do desvio (Tecla E)"
                     >
@@ -1795,12 +1929,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
             </div>
           ) : telemetry.nearbyVehiclePrompt ? (
-            telemetry.nearbyVehiclePrompt.action === 'steal' ? (
+            telemetry.nearbyVehiclePrompt.action === 'steal_police' ? (
+              <button
+                type="button"
+                disabled={telemetry.isFallen}
+                onClick={() => engineRef.current?.stealNearbyPoliceCar(telemetry.nearbyVehiclePrompt!.id)}
+                style={getHudBtnStyle('vehicleAction')}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shadow-xl transition border bg-slate-900 hover:bg-slate-800 text-sky-100 border-sky-500/70 active:scale-95 whitespace-nowrap shrink-0"
+                title="Roubar viatura policial e ativar disfarce furtivo temporário (Tecla F)"
+              >
+                <Shield className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>Roubar Viatura · Disfarce (F) · {telemetry.nearbyVehiclePrompt.distance}m</span>
+              </button>
+            ) : telemetry.nearbyVehiclePrompt.action === 'steal' ? (
               <button
                 type="button"
                 disabled={telemetry.isFallen}
                 onClick={() => engineRef.current?.stealNearbyCivilianCar()}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shadow-xl transition border bg-red-900 hover:bg-red-800 text-zinc-100 border-red-700/70 active:scale-95"
+                style={getHudBtnStyle('vehicleAction')}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shadow-xl transition border bg-red-900 hover:bg-red-800 text-zinc-100 border-red-700/70 active:scale-95 whitespace-nowrap shrink-0"
                 title="Roubar carro do cidadão civil (+25 Heat Policial) (Tecla F)"
               >
                 <Car className="w-4 h-4" />
@@ -1813,7 +1960,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onClick={() =>
                   engineRef.current?.enterParkedVehicle(telemetry.nearbyVehiclePrompt!.id)
                 }
-                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shadow-xl transition border bg-stone-200 hover:bg-stone-100 text-zinc-950 border-stone-300 active:scale-95"
+                style={getHudBtnStyle('vehicleAction')}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shadow-xl transition border bg-stone-200 hover:bg-stone-100 text-zinc-950 border-stone-300 active:scale-95 whitespace-nowrap shrink-0"
                 title={`Entrar no ${telemetry.nearbyVehiclePrompt.name} (Tecla F)`}
               >
                 <Key className="w-4 h-4" />
@@ -1836,6 +1984,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <button
                 type="button"
                 onClick={() => engineRef.current?.toggleSitOnBench()}
+                style={getHudBtnStyle('benchSit')}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition border active:scale-95 ${
                   telemetry.isSitting
                     ? 'bg-stone-200 hover:bg-stone-100 text-zinc-950 border-stone-300'
@@ -1860,6 +2009,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             type="button"
             onClick={openDialogueModal}
+            style={getHudBtnStyle('npcDialogue')}
             className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition border active:scale-95 ${
               telemetry.nearbyPedestrian
                 ? 'bg-amber-700 hover:bg-amber-600 text-zinc-100 border-amber-500/60'
@@ -1883,6 +2033,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             type="button"
             onClick={() => engineRef.current?.enterPhotoMode()}
+            style={getHudBtnStyle('photoMode')}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition border bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border-zinc-700 active:scale-95"
             title="Abrir Modo Foto com Replay de até 5 minutos (Tecla P)"
           >
@@ -1900,6 +2051,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               const res = engineRef.current?.collectNearbyPickup();
               if (res?.message) showInventoryFeedback(res.message);
             }}
+            style={getHudBtnStyle('pickupItem')}
             className="pointer-events-auto flex items-center gap-2 px-4 py-2 rounded-xl bg-[#b3893b] hover:bg-[#c29747] text-zinc-950 font-bold text-xs shadow-xl border border-[#d4a954] transition active:scale-95"
           >
             <Package className="w-4 h-4" />
@@ -2142,7 +2294,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="w-full flex flex-col items-center gap-2 pointer-events-auto">
             {/* Quick Layout Switcher & Gamepad / Mouse Hardware Badge */}
             <div className="flex flex-wrap items-center justify-between w-full px-2 gap-2 text-xs">
-              <div className="flex items-center gap-1 bg-zinc-950/90 p-1 rounded-xl border border-zinc-800 shadow-lg">
+              <div
+                style={getHudBtnStyle('layoutSwitcher')}
+                className="flex items-center gap-1 bg-zinc-950/90 p-1 rounded-xl border border-zinc-800 shadow-lg"
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -2220,6 +2375,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputSteer = 1; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputSteer = 0; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputSteer = 0; }}
+                    style={getHudBtnStyle('steerLeft')}
                     className="w-16 h-16 rounded-xl bg-zinc-900/90 active:bg-[#b3893b] active:text-zinc-950 border border-zinc-700 text-zinc-100 font-bold text-xl flex items-center justify-center shadow-lg transition select-none"
                     title="Virar para Esquerda"
                   >
@@ -2229,6 +2385,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputSteer = -1; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputSteer = 0; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputSteer = 0; }}
+                    style={getHudBtnStyle('steerRight')}
                     className="w-16 h-16 rounded-xl bg-zinc-900/90 active:bg-[#b3893b] active:text-zinc-950 border border-zinc-700 text-zinc-100 font-bold text-xl flex items-center justify-center shadow-lg transition select-none"
                     title="Virar para Direita"
                   >
@@ -2242,6 +2399,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = true; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = false; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = false; }}
+                    style={getHudBtnStyle('driftJump')}
                     className="px-3.5 h-16 rounded-xl bg-zinc-800/90 active:bg-[#b3893b] text-zinc-100 active:text-zinc-950 font-bold text-xs flex flex-col items-center justify-center border border-zinc-600 shadow-lg transition select-none"
                   >
                     {telemetry.locomotionMode === 'on_foot' ? (
@@ -2262,6 +2420,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = true; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
+                    style={getHudBtnStyle('nitroSprint')}
                     className="px-3.5 h-16 rounded-xl bg-zinc-900/90 active:bg-stone-200 active:text-zinc-950 text-zinc-100 font-bold text-xs flex flex-col items-center justify-center border border-zinc-700 shadow-lg transition select-none"
                   >
                     <Zap className="w-4 h-4 mb-0.5 text-[#d4a954]" />
@@ -2274,6 +2433,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 1; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 0; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 0; }}
+                    style={getHudBtnStyle('brake')}
                     className="w-16 h-16 rounded-xl bg-red-950/90 active:bg-red-800 text-zinc-100 font-bold text-xs flex flex-col items-center justify-center border border-red-800/70 shadow-lg transition select-none"
                   >
                     <span>{telemetry.locomotionMode === 'on_foot' ? 'RECUAR' : 'FREIO'}</span>
@@ -2283,6 +2443,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 1; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 0; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 0; }}
+                    style={getHudBtnStyle('accelerate')}
                     className="w-20 h-16 rounded-xl bg-stone-200 hover:bg-stone-100 active:bg-stone-300 text-zinc-950 font-bold text-sm flex flex-col items-center justify-center border border-stone-300 shadow-lg transition select-none"
                   >
                     <span>
@@ -2309,8 +2470,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerMove={handleJoystickPointerMove}
                     onPointerUp={handleJoystickPointerUp}
                     onPointerCancel={handleJoystickPointerUp}
-                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-zinc-950/90 border-2 border-zinc-700 shadow-2xl relative flex items-center justify-center touch-none select-none active:border-[#b3893b] cursor-grab active:cursor-grabbing backdrop-blur-sm"
+                    className="rounded-full bg-zinc-950/90 border-2 border-zinc-700 shadow-2xl relative flex items-center justify-center touch-none select-none active:border-[#b3893b] cursor-grab active:cursor-grabbing backdrop-blur-sm"
                     style={{
+                      width: `${joyBasePx}px`,
+                      height: `${joyBasePx}px`,
                       background: 'radial-gradient(circle, rgba(39, 39, 42, 0.6) 0%, rgba(9, 9, 11, 0.95) 100%)'
                     }}
                   >
@@ -2322,12 +2485,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                     {/* Joystick Thumb Knob */}
                     <div
-                      className={`w-12 h-12 rounded-full border-2 shadow-xl flex items-center justify-center pointer-events-none font-bold text-xs ${
+                      className={`rounded-full border-2 shadow-xl flex items-center justify-center pointer-events-none font-bold text-xs ${
                         joystickActive
                           ? 'bg-[#b3893b] border-[#d4a954] text-zinc-950 scale-105'
                           : 'bg-zinc-800 text-zinc-300 border-zinc-600'
                       }`}
                       style={{
+                        width: `${joyKnobPx}px`,
+                        height: `${joyKnobPx}px`,
                         transform: `translate(${joystickKnob.x}px, ${joystickKnob.y}px)`,
                         transition: joystickActive ? 'none' : 'transform 0.15s ease-out'
                       }}
@@ -2346,6 +2511,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = true; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = false; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = false; }}
+                    style={getHudBtnStyle('driftJump')}
                     className="w-14 h-14 rounded-xl bg-zinc-800/90 active:bg-[#b3893b] text-zinc-100 active:text-zinc-950 font-bold text-xs flex flex-col items-center justify-center border border-zinc-600 shadow-lg transition select-none"
                   >
                     {telemetry.locomotionMode === 'on_foot' ? (
@@ -2366,6 +2532,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = true; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
+                    style={getHudBtnStyle('nitroSprint')}
                     className="w-14 h-14 rounded-xl bg-zinc-900/90 active:bg-stone-200 active:text-zinc-950 text-zinc-100 font-bold text-xs flex flex-col items-center justify-center border border-zinc-700 shadow-lg transition select-none"
                   >
                     <Zap className="w-4 h-4 mb-0.5 text-[#d4a954]" />
@@ -2378,6 +2545,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 1; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 0; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 0; }}
+                    style={getHudBtnStyle('brake')}
                     className="w-14 h-14 rounded-xl bg-red-950/90 active:bg-red-800 text-zinc-100 font-bold text-xs flex flex-col items-center justify-center border border-red-800/70 shadow-lg transition select-none"
                   >
                     <span className="text-[10px]">{telemetry.locomotionMode === 'on_foot' ? 'RECUAR' : 'FREIO'}</span>
@@ -2387,6 +2555,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 1; }}
                     onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 0; }}
                     onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 0; }}
+                    style={getHudBtnStyle('accelerate')}
                     className="w-18 h-18 rounded-xl bg-stone-200 hover:bg-stone-100 active:bg-stone-300 text-zinc-950 font-bold text-sm flex flex-col items-center justify-center border border-stone-300 shadow-xl transition select-none"
                   >
                     <span className="text-xs">
@@ -2415,6 +2584,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onPointerDown={() => {
                         audioEngine.playPhoneBeep();
                       }}
+                      style={getHudBtnStyle('dpad')}
                       className="px-2.5 py-1 rounded-md bg-zinc-900 active:bg-zinc-800 border border-zinc-700 text-[10px] font-bold text-zinc-300 shadow transition"
                     >
                       L1 · Buzina
@@ -2424,6 +2594,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 1; }}
                       onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 0; }}
                       onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputBrake = 0; }}
+                      style={getHudBtnStyle('brake')}
                       className="px-2.5 py-1 rounded-md bg-red-950 active:bg-red-800 border border-red-800/80 text-[10px] font-bold text-red-200 shadow transition"
                     >
                       LT · Freio
@@ -2431,7 +2602,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   </div>
 
                   {/* D-Pad Cross */}
-                  <div className="relative w-28 h-28 flex items-center justify-center">
+                  <div style={getHudBtnStyle('dpad')} className="relative w-28 h-28 flex items-center justify-center">
                     <button
                       onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 1; }}
                       onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 0; }}
@@ -2480,6 +2651,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <button
                       type="button"
                       onClick={() => engineRef.current?.enterPhotoMode()}
+                      style={getHudBtnStyle('photoMode')}
                       className="px-2.5 py-1 rounded-full bg-zinc-900 active:bg-zinc-800 border border-zinc-700 text-[10px] font-bold text-zinc-400 hover:text-zinc-200 transition"
                       title="SELECT / Modo Foto"
                     >
@@ -2488,6 +2660,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <button
                       type="button"
                       onClick={() => engineRef.current?.pauseGame()}
+                      style={getHudBtnStyle('pause')}
                       className="px-2.5 py-1 rounded-full bg-zinc-900 active:bg-zinc-800 border border-zinc-700 text-[10px] font-bold text-zinc-400 hover:text-zinc-200 transition"
                       title="START / Pausa"
                     >
@@ -2503,6 +2676,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <button
                       type="button"
                       onClick={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.interactContextualVehicle(); }}
+                      style={getHudBtnStyle('vehicleAction')}
                       className="px-2.5 py-1 rounded-md bg-zinc-900 active:bg-zinc-800 border border-zinc-700 text-[10px] font-bold text-zinc-300 shadow transition"
                       title="Entrar/Sair do Veículo (F)"
                     >
@@ -2513,6 +2687,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = true; }}
                       onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
                       onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
+                      style={getHudBtnStyle('nitroSprint')}
                       className="px-2.5 py-1 rounded-md bg-zinc-900 active:bg-[#b3893b] active:text-zinc-950 border border-[#b3893b]/70 text-[10px] font-bold text-[#d4a954] shadow transition"
                       title="RT · Nitro / Sprint"
                     >
@@ -2526,6 +2701,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <button
                       type="button"
                       onClick={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.cycleCameraMode(); }}
+                      style={getHudBtnStyle('dpad')}
                       className="absolute top-0 w-9 h-9 rounded-full bg-zinc-900 border border-zinc-600 text-zinc-200 active:bg-[#b3893b] active:text-zinc-950 font-bold text-xs flex items-center justify-center shadow-lg transition"
                       title="Y · Câmera (C)"
                     >
@@ -2538,6 +2714,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = true; }}
                       onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
                       onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputNitro = false; }}
+                      style={getHudBtnStyle('nitroSprint')}
                       className="absolute left-0 w-9 h-9 rounded-full bg-zinc-900 border border-zinc-600 text-zinc-200 active:bg-[#b3893b] active:text-zinc-950 font-bold text-xs flex items-center justify-center shadow-lg transition"
                       title="X · Nitro / Sprint (Shift)"
                     >
@@ -2550,6 +2727,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = true; }}
                       onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = false; }}
                       onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputHandbrake = false; }}
+                      style={getHudBtnStyle('driftJump')}
                       className="absolute right-0 w-9 h-9 rounded-full bg-zinc-900 border border-red-800/80 text-red-300 active:bg-red-800 active:text-zinc-100 font-bold text-xs flex items-center justify-center shadow-lg transition"
                       title="B · Drift / Pulo / Manobra (Espaço)"
                     >
@@ -2562,6 +2740,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onPointerDown={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 1; }}
                       onPointerUp={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 0; }}
                       onPointerLeave={() => { if (engineRef.current && !isPlayerDeadOrBusted) engineRef.current.inputThrottle = 0; }}
+                      style={getHudBtnStyle('accelerate')}
                       className="absolute bottom-0 w-10 h-10 rounded-full bg-stone-200 border border-stone-300 text-zinc-950 active:bg-stone-300 font-bold text-sm flex items-center justify-center shadow-xl transition"
                       title="A · Acelerar / Andar (W)"
                     >
@@ -2593,6 +2772,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
       </div>
+    </div>
+      )}
 
       {/* Pause Menu Overlay */}
       {telemetry.isPaused &&
@@ -2622,6 +2803,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             onUpdateManualHud={(manualConfig: ManualHudConfig) => {
               onUpdateManualHud?.(manualConfig);
             }}
+            onUpdateHudButtonScales={onUpdateHudButtonScales}
             onSelectGraphicsQuality={(quality: GraphicsQuality) => {
               audioEngine.playPhoneBeep();
               engineRef.current?.setGraphicsQuality(quality);
@@ -2642,7 +2824,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* Manual Pedestrian Dialogue & Respawn Memory Modal */}
-      {dialogueModalOpen && (
+      {dialogueModalOpen && !telemetry.isPhotoMode && (
         <PedestrianDialogueModal
           isOpen={dialogueModalOpen}
           onClose={closeDialogueModal}
@@ -2654,11 +2836,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Offline Printed Physical Atlas Map (Slot 6 - works at 0% phone battery) */}
       <PhysicalMapModal
-        isOpen={physicalMapOpen && !isPlayerDeadOrBusted}
+        isOpen={physicalMapOpen && !isPlayerDeadOrBusted && !telemetry.isPhotoMode}
         onClose={() => setPhysicalMapOpen(false)}
         telemetry={telemetry}
         language={lang}
       />
-    </div>
+    </>
   );
 };

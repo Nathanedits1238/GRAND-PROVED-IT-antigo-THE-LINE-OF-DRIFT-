@@ -386,7 +386,12 @@ export const CareerScreen: React.FC<CareerScreenProps> = ({
       shoeColor: pick(CHARACTER_OPTIONS.shoeColors).hex,
       accessory: pick(CHARACTER_OPTIONS.accessories).id,
       build: pick(CHARACTER_OPTIONS.builds).id,
-      originStory: pick(CHARACTER_OPTIONS.originStories).id
+      originStory: pick(CHARACTER_OPTIONS.originStories).id,
+      jacketStyle: pick(CHARACTER_OPTIONS.jacketStyles).id,
+      jacketFinish: pick(CHARACTER_OPTIONS.jacketFinishes).id,
+      accentColor: pick(CHARACTER_OPTIONS.accentColors).hex,
+      gloves: pick(CHARACTER_OPTIONS.gloves).id,
+      emblem: pick(CHARACTER_OPTIONS.emblems).id
     });
   };
 
@@ -736,7 +741,123 @@ export const CareerScreen: React.FC<CareerScreenProps> = ({
                 {ui.sec3}
               </h2>
 
+              <div className="flex flex-col gap-2">
+                <span className="text-[11px] font-semibold text-zinc-300">Estilo do Traje / Jaqueta</span>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {CHARACTER_OPTIONS.jacketStyles.map((js) => {
+                    const active = (charDraft.jacketStyle ?? 'bomber') === js.id;
+                    return (
+                      <button
+                        key={js.id}
+                        type="button"
+                        onClick={() => updateChar({ jacketStyle: js.id })}
+                        className={`py-2 px-2 rounded-lg border text-[11px] font-semibold transition truncate whitespace-nowrap ${
+                          active
+                            ? 'bg-zinc-950 border-amber-500 text-amber-400'
+                            : 'bg-zinc-950/60 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                        }`}
+                      >
+                        {js.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-2">
+                  <span className="text-[11px] font-semibold text-zinc-300">Acabamento do Traje</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CHARACTER_OPTIONS.jacketFinishes.map((jf) => {
+                      const active = (charDraft.jacketFinish ?? 'leather') === jf.id;
+                      return (
+                        <button
+                          key={jf.id}
+                          type="button"
+                          onClick={() => updateChar({ jacketFinish: jf.id })}
+                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition truncate ${
+                            active
+                              ? 'bg-zinc-950 border-amber-500 text-amber-400'
+                              : 'bg-zinc-950/60 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                          }`}
+                        >
+                          {jf.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <span className="text-[11px] font-semibold text-zinc-300">Luvas</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CHARACTER_OPTIONS.gloves.map((gl) => {
+                      const active = (charDraft.gloves ?? 'racing') === gl.id;
+                      return (
+                        <button
+                          key={gl.id}
+                          type="button"
+                          onClick={() => updateChar({ gloves: gl.id })}
+                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition truncate ${
+                            active
+                              ? 'bg-zinc-950 border-amber-500 text-amber-400'
+                              : 'bg-zinc-950/60 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                          }`}
+                        >
+                          {gl.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-2">
+                  <span className="text-[11px] font-semibold text-zinc-300">Brasão / Decalque do Traje</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CHARACTER_OPTIONS.emblems.map((em) => {
+                      const active = (charDraft.emblem ?? 'lm_crest') === em.id;
+                      return (
+                        <button
+                          key={em.id}
+                          type="button"
+                          onClick={() => updateChar({ emblem: em.id })}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition whitespace-nowrap ${
+                            active
+                              ? 'bg-zinc-950 border-amber-500 text-amber-400'
+                              : 'bg-zinc-950/60 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                          }`}
+                        >
+                          {em.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-semibold text-zinc-300">Cor de Detalhe / Viseira</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {CHARACTER_OPTIONS.accentColors.map((ac) => (
+                      <button
+                        key={ac.hex}
+                        type="button"
+                        onClick={() => updateChar({ accentColor: ac.hex })}
+                        title={ac.label}
+                        className={`w-7 h-7 rounded-lg border-2 transition ${
+                          (charDraft.accentColor ?? '#b3893b') === ac.hex
+                            ? 'border-amber-400 scale-105'
+                            : 'border-zinc-700 hover:border-zinc-500'
+                        }`}
+                        style={{ backgroundColor: ac.hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-zinc-800/80">
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-semibold text-zinc-300">{ui.jacket}</span>
                   <div className="flex items-center gap-2 flex-wrap">

@@ -1,56 +1,14 @@
-import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  initWorkspaceAuth,
+  signInWithGoogleWorkspace,
+  getWorkspaceAccessToken
+} from './googleWorkspaceAuth';
 
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-const auth = getAuth(app);
-
-const provider = new GoogleAuthProvider();
-provider.addScope('https://www.googleapis.com/auth/drive.file');
-provider.addScope('https://www.googleapis.com/auth/drive.readonly');
-
-let cachedAccessToken: string | null = null;
-let isSigningIn = false;
-
-export const initDriveAuth = (onAuthSuccess?: (user: User, token: string) => void, onAuthFailure?: () => void) => {
-  return onAuthStateChanged(auth, async (user) => {
-    if (user) {
-      if (cachedAccessToken) {
-        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        if (onAuthFailure) onAuthFailure();
-      }
-    } else {
-      cachedAccessToken = null;
-      if (onAuthFailure) onAuthFailure();
-    }
-  });
-};
-
-export const signInWithGoogleDrive = async (): Promise<{ user: User; accessToken: string }> => {
-  isSigningIn = true;
-  try {
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Falha ao obter o token de acesso do Google Drive.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
-  }
-};
+export const initDriveAuth = initWorkspaceAuth;
+export const signInWithGoogleDrive = signInWithGoogleWorkspace;
 
 export const getDriveAccessToken = async (): Promise<string | null> => {
-  if (cachedAccessToken) return cachedAccessToken;
-  const currentUser = auth.currentUser;
-  if (currentUser) {
-    const tokenResult = await currentUser.getIdTokenResult();
-    // Note: Google OAuth access token is obtained via popup credential.
-    // If null, user needs to sign in again.
-  }
-  return cachedAccessToken;
+  return getWorkspaceAccessToken();
 };
 
 const SAVE_FILE_NAME = 'the_jounnte_game_save.json';

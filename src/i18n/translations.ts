@@ -104,7 +104,18 @@ const PT_DICT: Dict = {
   'title.achievementsSub': 'Troféus e bônus',
   'title.settings': 'Ajustes',
   'title.settingsSub': 'Controles e gráfico',
-  'title.tutorial': 'Treino Guiado',
+  'title.tutorial': 'Treinamento',
+  'title.trainingSub': 'Guiado · Avançado',
+  'title.freeRoamChar': 'Personagem no Modo Livre',
+  'training.modalTitle': 'Modo Treinamento',
+  'training.modalSubtitle': 'Escolha como deseja treinar no asfalto e a pé',
+  'training.guidedTitle': 'Treinamento Guiado',
+  'training.guidedDesc': 'Tutorial passo a passo com GPS, celular GPI, dicas de voz e bônus de +$5.000.',
+  'training.guidedStart': 'Iniciar Guiado',
+  'training.advancedTitle': 'Treinamento Avançado',
+  'training.advancedDesc': 'Livre para andar e dirigir pela cidade selecionada sem policiais ou perseguições.',
+  'training.advancedStart': 'Iniciar Livre (Sem Polícia)',
+  'training.freeNoPolice': 'Treino Avançado · Sem Polícia',
   'title.difficultyLabel': 'Dificuldade da Polícia & Tráfego',
   'title.openWorldSelect': 'Selecionar Cidade de Início',
   'title.activeVehicle': 'Veículo Ativo',
@@ -134,6 +145,10 @@ const PT_DICT: Dict = {
   'settings.controlsGamepad': 'Gamepad',
   'settings.controlsGyro': 'Giroscópio',
   'settings.gyroSens': 'Sensibilidade do Giroscópio',
+  'settings.gyroSensDesc': 'Controla o quanto a inclinação do dispositivo vira o volante.',
+  'settings.steeringDeadzone': 'Zona Morta do Volante',
+  'settings.steeringDeadzoneDesc': 'Ignora micro-movimentos no centro do volante, analógico, mouse e giroscópio.',
+  'settings.resetDefault': 'Padrão',
   'settings.difficultyTitle': 'Intensidade da Polícia',
   'settings.pilotTitle': 'Perfil do Piloto',
   'settings.pilotName': 'Nome do Piloto',
@@ -331,7 +346,24 @@ const PT_DICT: Dict = {
   'checkin.claimedTodayAction': 'Resgatado Hoje · Próximo em {{time}}',
   'checkin.rewardSuccess': 'Bônus do Dia {{day}} creditado: +${{cash}} e +{{rep}} REP.',
   'checkin.levelUpNotice': 'Reputação subiu para o Nível {{level}}!',
-  'checkin.streakResetNotice': 'Sequência anterior expirada — reiniciando a partir do Dia 1.'
+  'checkin.streakResetNotice': 'Sequência anterior expirada — reiniciando a partir do Dia 1.',
+
+  // Daily Missions
+  'missions.title': 'Missões Diárias',
+  'missions.resetIn': 'Reinicia em {{time}}',
+  'missions.progressCount': '{{done}}/3 concluídas',
+  'missions.play': 'Iniciar',
+  'missions.claim': 'Resgatar',
+  'missions.claimed': 'Resgatado',
+  'missions.reroll': 'Trocar desafio',
+  'missions.rerollsLeft': '{{count}} troca(s)',
+  'missions.bonusLabel': 'Bônus Diário Completo (3/3)',
+  'missions.bonusClaim': 'Resgatar Bônus',
+  'missions.bonusClaimed': 'Bônus Resgatado',
+  'missions.bonusLocked': 'Complete as 3 missões',
+  'missions.rewardToast': 'Missão concluída: +${{cash}} e +{{rep}} REP!',
+  'missions.bonusToast': 'Bônus Diário completo: +${{cash}} e +{{rep}} REP!',
+  'missions.hudCompleted': 'Missão Diária pronta para resgate no Menu: {{title}}!'
 };
 
 const EN_DICT: Dict = {
@@ -379,7 +411,18 @@ const EN_DICT: Dict = {
   'title.achievementsSub': 'Trophies & bonuses',
   'title.settings': 'Settings',
   'title.settingsSub': 'Controls & graphics',
-  'title.tutorial': 'Guided Training',
+  'title.tutorial': 'Training',
+  'title.trainingSub': 'Guided · Advanced',
+  'title.freeRoamChar': 'Free Roam Character',
+  'training.modalTitle': 'Training Mode',
+  'training.modalSubtitle': 'Choose how you want to practice driving and on-foot exploration',
+  'training.guidedTitle': 'Guided Training',
+  'training.guidedDesc': 'Step-by-step interactive tutorial with GPS, GPI Phone, voice tips, and +$5,000 bonus.',
+  'training.guidedStart': 'Start Guided',
+  'training.advancedTitle': 'Advanced Training',
+  'training.advancedDesc': 'Roam and drive freely around the selected city with zero police patrols or chases.',
+  'training.advancedStart': 'Start Free (No Police)',
+  'training.freeNoPolice': 'Advanced Training · No Police',
   'title.difficultyLabel': 'Police & Traffic Difficulty',
   'title.openWorldSelect': 'Select Starting City',
   'title.activeVehicle': 'Active Vehicle',
@@ -408,6 +451,10 @@ const EN_DICT: Dict = {
   'settings.controlsGamepad': 'Gamepad',
   'settings.controlsGyro': 'Gyroscope',
   'settings.gyroSens': 'Gyroscope Sensitivity',
+  'settings.gyroSensDesc': 'Adjusts how sharply device tilt turns the steering wheel.',
+  'settings.steeringDeadzone': 'Steering Deadzone',
+  'settings.steeringDeadzoneDesc': 'Ignores small center drift on steering wheel, stick, mouse, and gyro.',
+  'settings.resetDefault': 'Default',
   'settings.difficultyTitle': 'Police Intensity',
   'settings.pilotTitle': 'Driver Profile',
   'settings.pilotName': 'Driver Name',
@@ -598,7 +645,23 @@ const EN_DICT: Dict = {
   'checkin.claimedTodayAction': 'Claimed Today · Next in {{time}}',
   'checkin.rewardSuccess': 'Day {{day}} bonus credited: +${{cash}} and +{{rep}} REP.',
   'checkin.levelUpNotice': 'Reputation increased to Level {{level}}!',
-  'checkin.streakResetNotice': 'Previous streak expired — starting fresh from Day 1.'
+  'checkin.streakResetNotice': 'Previous streak expired — starting fresh from Day 1.',
+
+  'missions.title': 'Daily Missions',
+  'missions.resetIn': 'Resets in {{time}}',
+  'missions.progressCount': '{{done}}/3 completed',
+  'missions.play': 'Deploy',
+  'missions.claim': 'Claim',
+  'missions.claimed': 'Claimed',
+  'missions.reroll': 'Swap challenge',
+  'missions.rerollsLeft': '{{count}} swap(s)',
+  'missions.bonusLabel': 'Daily Completion Bonus (3/3)',
+  'missions.bonusClaim': 'Claim Bonus',
+  'missions.bonusClaimed': 'Bonus Claimed',
+  'missions.bonusLocked': 'Complete all 3 missions',
+  'missions.rewardToast': 'Mission claimed: +${{cash}} & +{{rep}} REP!',
+  'missions.bonusToast': 'Daily Bonus claimed: +${{cash}} & +{{rep}} REP!',
+  'missions.hudCompleted': 'Daily Mission ready to claim in Menu: {{title}}!'
 };
 
 const ES_DICT: Dict = {
@@ -647,6 +710,17 @@ const ES_DICT: Dict = {
   'title.settings': 'Ajustes',
   'title.settingsSub': 'Controles y gráficos',
   'title.tutorial': 'Entrenamiento',
+  'title.trainingSub': 'Guiado · Avanzado',
+  'title.freeRoamChar': 'Personaje en Modo Libre',
+  'training.modalTitle': 'Modo Entrenamiento',
+  'training.modalSubtitle': 'Elige cómo quieres entrenar por la ciudad y a pie',
+  'training.guidedTitle': 'Entrenamiento Guiado',
+  'training.guidedDesc': 'Tutorial paso a paso con GPS, teléfono GPI, consejos de voz y bono de +$5.000.',
+  'training.guidedStart': 'Iniciar Guiado',
+  'training.advancedTitle': 'Entrenamiento Avanzado',
+  'training.advancedDesc': 'Libre para recorrer y conducir por la ciudad sin policías ni persecuciones.',
+  'training.advancedStart': 'Iniciar Libre (Sin Policía)',
+  'training.freeNoPolice': 'Entrenamiento Avanzado · Sin Policía',
   'title.difficultyLabel': 'Dificultad de Policía y Tráfico',
   'title.openWorldSelect': 'Ciudad de Inicio',
   'title.activeVehicle': 'Vehículo Activo',
@@ -675,6 +749,10 @@ const ES_DICT: Dict = {
   'settings.controlsGamepad': 'Gamepad',
   'settings.controlsGyro': 'Giroscopio',
   'settings.gyroSens': 'Sensibilidad del Giroscopio',
+  'settings.gyroSensDesc': 'Ajusta cuánto gira el volante al inclinar el dispositivo.',
+  'settings.steeringDeadzone': 'Zona Muerta del Volante',
+  'settings.steeringDeadzoneDesc': 'Ignora pequeños movimientos en el centro del volante, stick, ratón y giroscopio.',
+  'settings.resetDefault': 'Estándar',
   'settings.difficultyTitle': 'Intensidad Policial',
   'settings.pilotTitle': 'Perfil del Piloto',
   'settings.pilotName': 'Nombre del Piloto',
@@ -865,7 +943,23 @@ const ES_DICT: Dict = {
   'checkin.claimedTodayAction': 'Reclamado Hoy · Siguiente en {{time}}',
   'checkin.rewardSuccess': 'Bono del Día {{day}} acreditado: +${{cash}} y +{{rep}} REP.',
   'checkin.levelUpNotice': '¡La reputación subió al Nivel {{level}}!',
-  'checkin.streakResetNotice': 'La racha anterior expiró — reiniciando desde el Día 1.'
+  'checkin.streakResetNotice': 'La racha anterior expiró — reiniciando desde el Día 1.',
+
+  'missions.title': 'Misiones Diarias',
+  'missions.resetIn': 'Reinicia en {{time}}',
+  'missions.progressCount': '{{done}}/3 completadas',
+  'missions.play': 'Jugar',
+  'missions.claim': 'Reclamar',
+  'missions.claimed': 'Reclamado',
+  'missions.reroll': 'Cambiar desafío',
+  'missions.rerollsLeft': '{{count}} cambio(s)',
+  'missions.bonusLabel': 'Bono Diario Completo (3/3)',
+  'missions.bonusClaim': 'Reclamar Bono',
+  'missions.bonusClaimed': 'Bono Reclamado',
+  'missions.bonusLocked': 'Completa las 3 misiones',
+  'missions.rewardToast': 'Misión completada: +${{cash}} y +{{rep}} REP!',
+  'missions.bonusToast': 'Bono Diario completado: +${{cash}} y +{{rep}} REP!',
+  'missions.hudCompleted': 'Misión Diaria lista para reclamar en el Menú: {{title}}!'
 };
 
 const KO_DICT: Dict = {
@@ -913,7 +1007,18 @@ const KO_DICT: Dict = {
   'title.achievementsSub': '트로피 및 보너스',
   'title.settings': '설정',
   'title.settingsSub': '조작 및 그래픽',
-  'title.tutorial': '가이드 훈련',
+  'title.tutorial': '트레이닝',
+  'title.trainingSub': '가이드 · 고급 훈련',
+  'title.freeRoamChar': '자유 주행 캐릭터',
+  'training.modalTitle': '트레이닝 모드',
+  'training.modalSubtitle': '원하는 훈련 방식을 선택하세요',
+  'training.guidedTitle': '가이드 훈련',
+  'training.guidedDesc': 'GPS, GPI 폰, 음성 안내와 함께 진행하는 단계별 튜토리얼 (+$5,000 보너스).',
+  'training.guidedStart': '가이드 시작',
+  'training.advancedTitle': '고급 훈련',
+  'training.advancedDesc': '경찰 추격 없이 선택한 도시를 자유롭게 주행하고 도보로 탐험합니다.',
+  'training.advancedStart': '자유 훈련 시작 (경찰 없음)',
+  'training.freeNoPolice': '고급 훈련 · 경찰 없음',
   'title.difficultyLabel': '경찰 및 교통 난이도',
   'title.openWorldSelect': '시작 도시 선택',
   'title.activeVehicle': '현재 차량',
@@ -942,6 +1047,10 @@ const KO_DICT: Dict = {
   'settings.controlsGamepad': '게임패드',
   'settings.controlsGyro': '자이로',
   'settings.gyroSens': '자이로 감도',
+  'settings.gyroSensDesc': '기기 기울기에 따른 핸들 회전 반응 속도를 조절합니다.',
+  'settings.steeringDeadzone': '스티어링 데드존',
+  'settings.steeringDeadzoneDesc': '핸들, 아날로그 스틱, 마우스, 자이로의 중앙 미세 흔들림을 무시합니다.',
+  'settings.resetDefault': '기본값',
   'settings.difficultyTitle': '경찰 추적 강도',
   'settings.pilotTitle': '드라이버 프로필',
   'settings.pilotName': '드라이버 이름',
@@ -1132,7 +1241,23 @@ const KO_DICT: Dict = {
   'checkin.claimedTodayAction': '오늘 수령 완료 · 다음까지 {{time}}',
   'checkin.rewardSuccess': '{{day}}일차 보상 지급: +${{cash}} 및 +{{rep}} REP.',
   'checkin.levelUpNotice': '평판이 레벨 {{level}}(으)로 상승했습니다!',
-  'checkin.streakResetNotice': '이전 연속 기록이 만료되어 1일차부터 다시 시작합니다.'
+  'checkin.streakResetNotice': '이전 연속 기록이 만료되어 1일차부터 다시 시작합니다.',
+
+  'missions.title': '일일 미션',
+  'missions.resetIn': '{{time}} 후 초기화',
+  'missions.progressCount': '{{done}}/3 완료',
+  'missions.play': '출발',
+  'missions.claim': '보상 받기',
+  'missions.claimed': '수령 완료',
+  'missions.reroll': '도전 교체',
+  'missions.rerollsLeft': '{{count}}회 남음',
+  'missions.bonusLabel': '일일 전체 완료 보너스 (3/3)',
+  'missions.bonusClaim': '보너스 받기',
+  'missions.bonusClaimed': '보너스 수령 완료',
+  'missions.bonusLocked': '미션 3개 모두 완료',
+  'missions.rewardToast': '미션 보상 지급: +${{cash}} 및 +{{rep}} REP!',
+  'missions.bonusToast': '일일 전체 보너스 지급: +${{cash}} 및 +{{rep}} REP!',
+  'missions.hudCompleted': '메뉴에서 일일 미션 보상을 받을 수 있습니다: {{title}}!'
 };
 
 const ZH_DICT: Dict = {
@@ -1180,7 +1305,18 @@ const ZH_DICT: Dict = {
   'title.achievementsSub': '奖杯与奖金',
   'title.settings': '设置',
   'title.settingsSub': '控制与画质',
-  'title.tutorial': '新手引导',
+  'title.tutorial': '训练模式',
+  'title.trainingSub': '引导 · 高级训练',
+  'title.freeRoamChar': '自由模式角色',
+  'training.modalTitle': '训练模式',
+  'training.modalSubtitle': '选择您的驾驶与步行练习方式',
+  'training.guidedTitle': '引导训练',
+  'training.guidedDesc': '包含 GPS、GPI 手机、语音提示的互动教程（完成奖励 +$5,000）。',
+  'training.guidedStart': '开始引导训练',
+  'training.advancedTitle': '高级训练',
+  'training.advancedDesc': '在所选城市自由驾驶与步行探索，完全无警察巡逻与追缉。',
+  'training.advancedStart': '开始自由训练（无警察）',
+  'training.freeNoPolice': '高级训练 · 无警察',
   'title.difficultyLabel': '警力与交通难度',
   'title.openWorldSelect': '选择起始城市',
   'title.activeVehicle': '当前座驾',
@@ -1209,6 +1345,10 @@ const ZH_DICT: Dict = {
   'settings.controlsGamepad': '手柄',
   'settings.controlsGyro': '陀螺仪',
   'settings.gyroSens': '陀螺仪灵敏度',
+  'settings.gyroSensDesc': '调节设备倾斜时方向盘的转向响应幅度。',
+  'settings.steeringDeadzone': '方向盘死区',
+  'settings.steeringDeadzoneDesc': '忽略方向盘、摇杆、鼠标与陀螺仪中心区域的微小抖动。',
+  'settings.resetDefault': '默认',
   'settings.difficultyTitle': '警察追击强度',
   'settings.pilotTitle': '车手档案',
   'settings.pilotName': '车手名称',
@@ -1399,7 +1539,23 @@ const ZH_DICT: Dict = {
   'checkin.claimedTodayAction': '今日已领 · 下次重置 {{time}}',
   'checkin.rewardSuccess': '第 {{day}} 天奖励已发放：+${{cash}} 与 +{{rep}} REP。',
   'checkin.levelUpNotice': '声望已提升至 {{level}} 级！',
-  'checkin.streakResetNotice': '连续签到已中断，将从第 1 天重新开始。'
+  'checkin.streakResetNotice': '连续签到已中断，将从第 1 天重新开始。',
+
+  'missions.title': '每日任务',
+  'missions.resetIn': '{{time}} 后重置',
+  'missions.progressCount': '已完成 {{done}}/3',
+  'missions.play': '前往挑战',
+  'missions.claim': '领取奖励',
+  'missions.claimed': '已领取',
+  'missions.reroll': '更换任务',
+  'missions.rerollsLeft': '剩余 {{count}} 次',
+  'missions.bonusLabel': '每日全清奖励 (3/3)',
+  'missions.bonusClaim': '领取全清大奖',
+  'missions.bonusClaimed': '大奖已领取',
+  'missions.bonusLocked': '完成全部3项任务',
+  'missions.rewardToast': '任务奖励已发放：+${{cash}} 与 +{{rep}} REP！',
+  'missions.bonusToast': '每日全清大奖已发放：+${{cash}} 与 +{{rep}} REP！',
+  'missions.hudCompleted': '每日任务已完成，可回主菜单领奖：{{title}}！'
 };
 
 const DICTS: Record<GameLanguage, Dict> = {
@@ -1801,31 +1957,31 @@ const STORY_I18N: Record<number, Record<GameLanguage, { title: string; subtitle:
     pt: {
       title: 'Fuga da Penitenciária',
       subtitle: 'Capítulo 1 · The Jounnte',
-      briefing: 'Rompa o bloqueio inicial nas avenidas de The Jounnte e despiste as viaturas.',
+      briefing: 'Miguel e Luca rompem o primeiro bloqueio do Comandante Vargas nas avenidas de The Jounnte.',
       objectiveText: 'Faça 8.000 pontos de drift e escape da perseguição'
     },
     en: {
       title: 'Penitentiary Breakout',
       subtitle: 'Chapter 1 · The Jounnte',
-      briefing: 'Break past the opening barricade in downtown The Jounnte and lose the cruisers.',
+      briefing: 'Miguel and Luca punch through Commander Vargas’s opening blockade in downtown The Jounnte.',
       objectiveText: 'Score 8,000 drift points and escape the pursuit'
     },
     es: {
       title: 'Fuga de la Penitenciaría',
       subtitle: 'Capítulo 1 · The Jounnte',
-      briefing: 'Rompe el bloqueo inicial en las avenidas de The Jounnte y pierde a las patrullas.',
+      briefing: 'Miguel y Luca rompen el primer bloqueo del Comandante Vargas en The Jounnte.',
       objectiveText: 'Consigue 8.000 puntos de drift y escapa'
     },
     ko: {
       title: '교도소 탈출',
       subtitle: '제1장 · The Jounnte',
-      briefing: 'The Jounnte 대로 봉쇄선을 돌파하고 추격하는 순찰차를 따돌리세요.',
+      briefing: '미겔과 루카가 The Jounnte 대로에서 바르가스 사령관의 초기 봉쇄선을 돌파합니다.',
       objectiveText: '드리프트 8,000점 달성 및 추격 탈출'
     },
     zh: {
       title: '越狱突围',
       subtitle: '第一章 · The Jounnte',
-      briefing: '冲破 The Jounnte 大道的初始封锁线并甩开追捕警车。',
+      briefing: '米格尔与卢卡在 The Jounnte 大道冲破巴尔加斯指挥官的首道封锁线。',
       objectiveText: '达成 8,000 漂移积分并成功逃脱'
     }
   },
@@ -1833,31 +1989,31 @@ const STORY_I18N: Record<number, Record<GameLanguage, { title: string; subtitle:
     pt: {
       title: 'Refúgio na Serra',
       subtitle: 'Capítulo 2 · The Chamed',
-      briefing: 'Suba as estradas florestais de The Chamed até a Mansão dos Fugitivos.',
-      objectiveText: 'Chegue à Mansão em The Chamed e atinja 12.000 pts de drift'
+      briefing: 'Alan recebe Miguel e Luca na Mansão L&M para reforçar os carros e decifrar a rede policial.',
+      objectiveText: 'Visite a Mansão L&M em The Chamed e atinja 12.000 pts de drift'
     },
     en: {
       title: 'Highland Safehouse',
       subtitle: 'Chapter 2 · The Chamed',
-      briefing: 'Climb the pine-lined switchbacks of The Chamed toward the Fugitive Mansion.',
-      objectiveText: 'Reach the Mansion in The Chamed with 12,000 drift points'
+      briefing: 'Veteran Alan shelters Miguel and Luca at Mansão L&M to tune chassis and crack police frequencies.',
+      objectiveText: 'Reach Mansão L&M in The Chamed with 12,000 drift points'
     },
     es: {
       title: 'Refugio en la Sierra',
       subtitle: 'Capítulo 2 · The Chamed',
-      briefing: 'Sube por los caminos de pinos de The Chamed hacia la Mansión de Fugitivos.',
+      briefing: 'Alan recibe a Miguel y Luca en Mansão L&M para reforzar los coches y descifrar la red policial.',
       objectiveText: 'Llega a la Mansión y logra 12.000 pts de drift'
     },
     ko: {
       title: '산악 은신처',
       subtitle: '제2장 · The Chamed',
-      briefing: '소나무 숲길을 따라 The Chamed의 은신처 대저택까지 올라가세요.',
+      briefing: '알란이 L&M 저택에서 미겔과 루카를 맞이해 차량을 정비하고 경찰 주파수를 해독합니다.',
       objectiveText: '대저택 도달 및 드리프트 12,000점 달성'
     },
     zh: {
       title: '山地避风港',
       subtitle: '第二章 · The Chamed',
-      briefing: '沿着松林山路前往 The Chamed 的逃亡者豪宅。',
+      briefing: '老将艾伦在 L&M 庄园接应米格尔与卢卡，整备车辆并破译警用频段。',
       objectiveText: '抵达豪宅并达成 12,000 漂移积分'
     }
   },
@@ -1865,32 +2021,64 @@ const STORY_I18N: Record<number, Record<GameLanguage, { title: string; subtitle:
     pt: {
       title: 'Linha do Horizonte',
       subtitle: 'Capítulo 3 · The Laymed',
-      briefing: 'Quebre a barreira de 220 km/h nas retas desérticas de The Laymed e garanta a liberdade.',
-      objectiveText: 'Passe de 220 km/h e escape do cerco máximo'
+      briefing: 'Com o sinal de rádio aberto por Helena "Nyx", atravesse as retas de The Laymed acima de 220 km/h.',
+      objectiveText: 'Passe de 220 km/h e escape do cerco policial'
     },
     en: {
       title: 'Horizon Line',
       subtitle: 'Chapter 3 · The Laymed',
-      briefing: 'Push past 220 km/h across the desert straights of The Laymed and escape the dragnet.',
-      objectiveText: 'Hit 220+ km/h and escape maximum heat'
+      briefing: 'With Helena "Nyx" jamming the desert radar, break 220 km/h across The Laymed straights.',
+      objectiveText: 'Hit 220+ km/h and escape the police dragnet'
     },
     es: {
       title: 'Línea del Horizonte',
       subtitle: 'Capítulo 3 · The Laymed',
-      briefing: 'Supera los 220 km/h en las rectas del desierto y escapa del cerco final.',
+      briefing: 'Con la señal abierta por Helena "Nyx", supera los 220 km/h en las rectas del desierto.',
       objectiveText: 'Alcanza 220 km/h y escapa de la persecución'
     },
     ko: {
       title: '지평선 너머로',
       subtitle: '제3장 · The Laymed',
-      briefing: 'The Laymed 사막 직선 도로에서 220 km/h를 돌파해 포위망에서 벗어나세요.',
-      objectiveText: '220 km/h 돌파 및 최고 경계 탈출'
+      briefing: '헬레나 "닉스"가 열어준 사막 주파수를 타고 The Laymed 직선 도로에서 220 km/h를 돌파하세요.',
+      objectiveText: '220 km/h 돌파 및 경찰 포위망 탈출'
     },
     zh: {
       title: '地平线终点',
       subtitle: '第三章 · The Laymed',
-      briefing: '在 The Laymed 荒漠直道上冲破 220 km/h 并甩开最终封锁。',
+      briefing: '在海伦娜“尼克斯”干扰沙漠雷达后，于 The Laymed 直道冲破 220 km/h。',
       objectiveText: '突破 220 km/h 并成功逃脱围捕'
+    }
+  },
+  4: {
+    pt: {
+      title: 'Acerto no Cânion',
+      subtitle: 'Capítulo Final · The Laymed',
+      briefing: 'Comandante Vargas arma o cerco máximo no deserto. Quebre a escolta final com toda a equipe unida.',
+      objectiveText: 'Sobreviva ao Nível 5 e despiste a força-tarefa final'
+    },
+    en: {
+      title: 'Canyon Reckoning',
+      subtitle: 'Final Chapter · The Laymed',
+      briefing: 'Commander Vargas deploys a full Level 5 desert dragnet. Break the final task force together.',
+      objectiveText: 'Survive Heat Level 5 and escape the final task force'
+    },
+    es: {
+      title: 'Duelo en el Cañón',
+      subtitle: 'Capítulo Final · The Laymed',
+      briefing: 'El Comandante Vargas despliega el cerco máximo en el desierto. Rompe la escolta final en equipo.',
+      objectiveText: 'Sobrevive al Nivel 5 y burla la fuerza final'
+    },
+    ko: {
+      title: '협곡의 결판',
+      subtitle: '최종장 · The Laymed',
+      briefing: '바르가스 사령관이 사막에 최고 수준 포위망을 펼칩니다. 팀 전원이 함께 최종 저지선을 돌파하세요.',
+      objectiveText: '수배 5단계 생존 및 최종 특수부대 탈출'
+    },
+    zh: {
+      title: '峡谷决战',
+      subtitle: '终章 · The Laymed',
+      briefing: '巴尔加斯指挥官在荒漠布下最高警戒围捕网，全员集结冲破最终防线。',
+      objectiveText: '在 5 级警戒下存活并甩开最终特遣队'
     }
   }
 };

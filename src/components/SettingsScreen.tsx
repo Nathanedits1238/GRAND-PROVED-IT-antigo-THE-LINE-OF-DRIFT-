@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Volume2,
@@ -13,14 +13,30 @@ import {
   Cpu,
   Lock,
   HardDrive,
-  Globe
+  Globe,
+  Gauge,
+  RotateCcw
 } from 'lucide-react';
 import { GraphicsQuality, PlayerProfile } from '../types/game';
 import { audioEngine } from '../audio/audioEngine';
-import { DIFFICULTY_PRESETS, getDifficultyPreset, TUTORIAL_AUDIO } from '../data/gameData';
+import {
+  DIFFICULTY_PRESETS,
+  getDifficultyPreset,
+  TUTORIAL_AUDIO,
+  GYRO_SENS_MIN,
+  GYRO_SENS_MAX,
+  STEERING_DEADZONE_MIN,
+  STEERING_DEADZONE_MAX
+} from '../data/gameData';
 import { detectDeviceGraphicsCapability } from '../utils/deviceCapabilities';
 import { HudStyleSelector } from './HudStyleSelector';
-import { signInWithGoogleDrive, saveGameToGoogleDrive, loadGameFromGoogleDrive } from '../services/googleDriveService';
+import {
+  signInWithGoogleDrive,
+  saveGameToGoogleDrive,
+  loadGameFromGoogleDrive,
+  getDriveAccessToken
+} from '../services/googleDriveService';
+import { getCurrentWorkspaceUser } from '../services/googleWorkspaceAuth';
 import {
   LANGUAGE_OPTIONS,
   normalizeLanguage,
@@ -45,9 +61,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
-  const [driveUser, setDriveUser] = useState<string | null>(profile.cloudAccountEmail ?? null);
+  const [driveUser, setDriveUser] = useState<string | null>(
+    () => getCurrentWorkspaceUser()?.email ?? profile.cloudAccountEmail ?? null
+  );
   const [driveToken, setDriveToken] = useState<string | null>(null);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
+  const [confirmSaveDriveOpen, setConfirmSaveDriveOpen] = useState(false);
+
+  useEffect(() => {
+    void getDriveAccessToken().then((tk) => {
+      if (tk) {
+        setDriveToken(tk);
+        const u = getCurrentWorkspaceUser();
+        if (u?.email) setDriveUser(u.email);
+      }
+    });
+  }, []);
 
   const lang = normalizeLanguage(profile.language);
   const deviceCap = useMemo(() => detectDeviceGraphicsCapability(), []);
@@ -80,26 +109,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setDriveUser(res.user.email);
       setDriveToken(res.accessToken);
       onUpdateProfile({ cloudAccountEmail: res.user.email ?? undefined });
-      setBackupNotice('Conectado ao Google Drive com sucesso!');
+      setBackupNotice('Conectado ao Google Workspace com sucesso!');
     } catch (err: any) {
-      setBackupNotice('Erro ao conectar com Google Drive: ' + (err?.message || 'Erro'));
+      setBackupNotice('Erro ao conectar com Google: ' + (err?.message || 'Erro'));
     } finally {
       setIsDriveSyncing(false);
       setTimeout(() => setBackupNotice(null), 4000);
     }
   };
 
-  const handleSaveDrive = async () => {
+  const handleSaveDrive = () => {
     if (!driveToken) {
-      setBackupNotice('Conecte-se ao Google Drive primeiro.');
+      setBackupNotice('Conecte-se ao Google primeiro.');
       setTimeout(() => setBackupNotice(null), 3000);
       return;
     }
+    setConfirmSaveDriveOpen(true);
+  };
+
+  const executeConfirmSaveDrive = async () => {
+    if (!driveToken) return;
+    setConfirmSaveDriveOpen(false);
     setIsDriveSyncing(true);
     try {
       const ok = await saveGameToGoogleDrive(driveToken, profile);
       setBackupNotice(ok ? 'Progresso salvo com sucesso no Google Drive!' : 'Falha ao salvar no Google Drive.');
-    } catch (err) {
+    } catch {
       setBackupNotice('Erro ao salvar no Google Drive.');
     } finally {
       setIsDriveSyncing(false);
@@ -314,6 +349,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onSelect={(hudStyle) => onUpdateProfile({ hudStyle })}
             manualHud={profile.manualHud}
             onChangeManualHud={(manualHud) => onUpdateProfile({ hudStyle: 'manual', manualHud })}
+            hudButtonScales={profile.hudButtonScales}
+            onChangeHudButtonScales={(hudButtonScales) => onUpdateProfile({ hudButtonScales })}
+            language={lang}
             compact
           />
         </div>
@@ -381,11 +419,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
 
             <button
+              type="button"
               onClick={() =>
                 onUpdateProfile({
                   controlsMode: profile.controlsMode === 'gyro' ? 'touch' : 'gyro'
                 })
               }
+              aria-label={t(lang, 'settings.controlsGyro')}
               className={`w-12 h-7 rounded-full p-1 transition-colors shrink-0 ${
                 profile.controlsMode === 'gyro' ? 'bg-[#b3893b]' : 'bg-zinc-800 border border-zinc-700'
               }`}
@@ -397,6 +437,122 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               />
             </button>
           </div>
+
+          {/* Gyroscope Sensitivity Slider */}
+          {(() => {
+            const gyroSens = profile.gyroSensitivity ?? 1.0;
+            const deadzone = profile.steeringDeadzone ?? 0.1;
+            const deadzonePct = Math.round(deadzone * 100);
+            const gyroChanged = Math.abs(gyroSens - 1.0) > 0.01;
+            const deadzoneChanged = Math.abs(deadzone - 0.1) > 0.005;
+
+            return (
+              <div className="flex flex-col gap-4 pb-3 border-b border-zinc-800">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                        <Compass className="w-3.5 h-3.5 text-[#b3893b] shrink-0" />
+                        {t(lang, 'settings.gyroSens')}
+                      </span>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                        {t(lang, 'settings.gyroSensDesc')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs font-mono font-bold text-[#d4a954] tabular-nums">
+                        {gyroSens.toFixed(2)}x ({Math.round(gyroSens * 100)}%)
+                      </span>
+                      {gyroChanged && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateProfile({ gyroSensitivity: 1.0 })}
+                          className="p-1 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-zinc-100 transition"
+                          title={t(lang, 'settings.resetDefault')}
+                          aria-label={t(lang, 'settings.resetDefault')}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={GYRO_SENS_MIN}
+                    max={GYRO_SENS_MAX}
+                    step="0.05"
+                    value={gyroSens}
+                    onChange={(e) => onUpdateProfile({ gyroSensitivity: parseFloat(e.target.value) })}
+                    aria-label={t(lang, 'settings.gyroSens')}
+                    className="w-full accent-[#b3893b] cursor-pointer h-1.5 bg-zinc-800 rounded-lg appearance-none"
+                  />
+
+                  <div className="flex justify-between text-[10px] font-mono text-zinc-500 tabular-nums">
+                    <span>{Math.round(GYRO_SENS_MIN * 100)}%</span>
+                    <span>100% ({t(lang, 'settings.resetDefault')})</span>
+                    <span>{Math.round(GYRO_SENS_MAX * 100)}%</span>
+                  </div>
+                </div>
+
+                {/* Steering Wheel Deadzone Slider */}
+                <div className="flex flex-col gap-2 pt-3 border-t border-zinc-800/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                        <Gauge className="w-3.5 h-3.5 text-[#b3893b] shrink-0" />
+                        {t(lang, 'settings.steeringDeadzone')}
+                      </span>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                        {t(lang, 'settings.steeringDeadzoneDesc')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs font-mono font-bold text-[#d4a954] tabular-nums">
+                        {deadzonePct}%
+                      </span>
+                      {deadzoneChanged && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateProfile({ steeringDeadzone: 0.1 })}
+                          className="p-1 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-zinc-100 transition"
+                          title={t(lang, 'settings.resetDefault')}
+                          aria-label={t(lang, 'settings.resetDefault')}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={STEERING_DEADZONE_MIN}
+                    max={STEERING_DEADZONE_MAX}
+                    step="0.01"
+                    value={deadzone}
+                    onChange={(e) => onUpdateProfile({ steeringDeadzone: parseFloat(e.target.value) })}
+                    aria-label={t(lang, 'settings.steeringDeadzone')}
+                    className="w-full accent-[#b3893b] cursor-pointer h-1.5 bg-zinc-800 rounded-lg appearance-none"
+                  />
+
+                  {/* Visual Center Deadzone Strip */}
+                  <div className="relative h-2 w-full rounded bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center">
+                    <div
+                      className="h-full bg-[#b3893b]/55 border-x border-[#d4a954] transition-all duration-100"
+                      style={{ width: `${Math.max(2, Math.round((deadzone / STEERING_DEADZONE_MAX) * 55))}%` }}
+                    />
+                  </div>
+
+                  <div className="flex justify-between text-[10px] font-mono text-zinc-500 tabular-nums">
+                    <span>0%</span>
+                    <span>10% ({t(lang, 'settings.resetDefault')})</span>
+                    <span>{Math.round(STEERING_DEADZONE_MAX * 100)}%</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="flex flex-col gap-2.5">
             <h2 className="text-sm font-bold text-zinc-100 flex items-center gap-2 uppercase tracking-wider">
@@ -529,6 +685,33 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           )}
         </div>
       </div>
+
+      {confirmSaveDriveOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-zinc-900 border border-zinc-700 rounded-xl p-5 flex flex-col gap-4 shadow-2xl">
+            <h3 className="text-sm font-bold text-zinc-100">Confirmar salvamento no Google Drive</h3>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              Deseja salvar e substituir o arquivo <span className="font-mono text-amber-400">the_jounnte_game_save.json</span> na sua conta Google Drive ({driveUser})?
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setConfirmSaveDriveOpen(false)}
+                className="px-4 py-2 rounded-lg bg-zinc-800 text-xs font-semibold text-zinc-200"
+              >
+                {t(lang, 'common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={executeConfirmSaveDrive}
+                className="px-4 py-2 rounded-lg bg-[#b3893b] hover:bg-[#c29747] text-xs font-bold text-zinc-950"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -20,15 +20,28 @@ import {
   Smartphone,
   CheckCircle2,
   Music,
-  Calendar
+  Calendar,
+  MessageSquare,
+  UserRound
 } from 'lucide-react';
-import { PlayerProfile, Vehicle, MapId, DifficultyLevel, GameLanguage } from '../types/game';
+import {
+  PlayerProfile,
+  Vehicle,
+  MapId,
+  DifficultyLevel,
+  GameLanguage,
+  DailyMission,
+  FreeRoamCharacterId
+} from '../types/game';
 import { DailyCheckInClaimResult, getDailyCheckInStatus } from '../utils/dailyCheckIn';
 import { DailyCheckInModal } from './DailyCheckInModal';
+import { DailyMissionsPanel } from './DailyMissionsPanel';
+import { CharacterPreviewSvg } from './CharacterPreviewSvg';
 import {
   GAME_MAPS,
   THEME_MUSIC_URL,
   DIFFICULTY_PRESETS,
+  STORY_CAST,
   getDifficultyPreset
 } from '../data/gameData';
 import { audioEngine } from '../audio/audioEngine';
@@ -47,7 +60,20 @@ interface TitleScreenProps {
   onSelectMap: (mapId: MapId) => void;
   onSelectDifficulty: (difficulty: DifficultyLevel) => void;
   onSelectLanguage?: (language: GameLanguage) => void;
+  onSelectFreeRoamCharacter?: (characterId: FreeRoamCharacterId) => void;
   onClaimDailyCheckIn?: () => DailyCheckInClaimResult;
+  onStartDailyMission?: (mission: DailyMission) => void;
+  onClaimDailyMission?: (missionId: string) => {
+    claimed: boolean;
+    cashAwarded: number;
+    repAwarded: number;
+  };
+  onClaimDailyMissionBonus?: () => {
+    claimed: boolean;
+    cashAwarded: number;
+    repAwarded: number;
+  };
+  onRerollDailyMission?: (missionId: string) => boolean;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -57,15 +83,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onSelectMap,
   onSelectDifficulty,
   onSelectLanguage,
-  onClaimDailyCheckIn
+  onSelectFreeRoamCharacter,
+  onClaimDailyCheckIn,
+  onStartDailyMission,
+  onClaimDailyMission,
+  onClaimDailyMissionBonus,
+  onRerollDailyMission
 }) => {
   const [showFullMapModal, setShowFullMapModal] = useState(false);
   const [showDailyCheckInModal, setShowDailyCheckInModal] = useState(false);
+  const [showTrainingModal, setShowTrainingModal] = useState(false);
   const [menuMusicPlaying, setMenuMusicPlaying] = useState(false);
   const lang = normalizeLanguage(profile.language);
   const checkInStatus = getDailyCheckInStatus(profile.dailyCheckIn);
   const activeDifficulty = getDifficultyPreset(profile.difficulty);
   const activeDiffText = localizeDifficulty(activeDifficulty.id, lang);
+
+  const freeRoamCharacters = STORY_CAST.filter(
+    (c): c is typeof c & { id: FreeRoamCharacterId } =>
+      c.id === 'miguel' || c.id === 'luca' || c.id === 'alan'
+  );
+  const activeFreeRoamChar =
+    freeRoamCharacters.find((c) => c.id === (profile.freeRoamCharacterId ?? 'miguel')) ??
+    freeRoamCharacters[0];
 
   const activeMap = GAME_MAPS.find((m) => m.id === profile.selectedTrackId) || GAME_MAPS[0];
   const activeMapText = localizeMapInfo(activeMap.id, lang);
@@ -216,6 +256,48 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <p className="text-[10px] text-zinc-500 leading-snug">{activeDiffText.description}</p>
           </div>
 
+          {/* Free Roam Character Selector (Miguel, Luca, Alan) */}
+          <div className="bg-zinc-900/95 border border-zinc-800 rounded-xl p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+              <span className="text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                <UserRound className="w-3.5 h-3.5 text-[#b3893b]" />
+                {t(lang, 'title.freeRoamChar')}
+              </span>
+              <span className="text-amber-400 font-mono truncate">
+                {activeFreeRoamChar.name} · {activeFreeRoamChar.heightLabel}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {freeRoamCharacters.map((member) => {
+                const isSelected = member.id === activeFreeRoamChar.id;
+                const firstName = member.name.split(' ')[0];
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    onClick={() => onSelectFreeRoamCharacter?.(member.id)}
+                    className={`flex items-center gap-2 p-2 rounded-lg border text-left transition ${
+                      isSelected
+                        ? 'bg-zinc-950 border-[#b3893b] text-zinc-100'
+                        : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
+                    }`}
+                  >
+                    <CharacterPreviewSvg
+                      character={member.appearance}
+                      className="w-9 h-12 rounded border border-zinc-800 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold truncate">{firstName}</span>
+                      <span className="block text-[10px] font-mono text-zinc-500 truncate">
+                        {member.heightLabel}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Primary Menu Buttons */}
           <main className="flex flex-col gap-2.5">
             <button
@@ -229,17 +311,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     {t(lang, 'title.playNow')}
                   </span>
                   <span className="block text-[10px] font-bold text-zinc-950/80 uppercase tracking-wider">
-                    Mansão L&M · Início a pé
+                    Mansão L&M · {activeFreeRoamChar.name}
                   </span>
                 </div>
               </div>
               <ShieldAlert className="w-5 h-5 text-zinc-950/80 group-hover:translate-x-0.5 transition-transform" />
             </button>
 
-            {/* Tutorial & Daily Check-In Row */}
+            {/* Training & Daily Check-In Row */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
-                onClick={() => onNavigate('tutorial')}
+                type="button"
+                onClick={() => setShowTrainingModal(true)}
                 className="flex items-center justify-between w-full h-12 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-600 text-zinc-100 font-semibold text-xs transition active:scale-[0.99]"
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -249,7 +332,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       {t(lang, 'title.tutorial')}
                     </span>
                     <span className="block text-[10px] text-zinc-400 font-medium truncate">
-                      GPS · GPI Phone
+                      {t(lang, 'title.trainingSub')}
                     </span>
                   </div>
                 </div>
@@ -349,82 +432,119 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <span>{t(lang, 'title.ranking')}</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('workspace')}
+              className="flex items-center justify-between w-full h-11 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-[#b3893b]/70 text-zinc-100 font-semibold text-xs transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <MessageSquare className="w-4 h-4 text-[#b3893b] shrink-0" />
+                <span className="truncate">
+                  {lang === 'pt'
+                    ? 'Google Chat & Google Calendar'
+                    : lang === 'es'
+                    ? 'Google Chat y Google Calendar'
+                    : lang === 'ko'
+                    ? 'Google Chat & Google Calendar'
+                    : lang === 'zh'
+                    ? 'Google Chat 与 Google Calendar'
+                    : 'Google Chat & Google Calendar'}
+                </span>
+              </div>
+              <Calendar className="w-4 h-4 text-zinc-400 shrink-0" />
+            </button>
           </main>
         </div>
 
-        {/* Right Column: Official 3-Map Selector & Atlas Diagram */}
-        <section className="lg:col-span-6 bg-zinc-900/95 border border-zinc-800 rounded-xl p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-800">
-            <div className="flex items-center gap-2">
-              <MapIcon className="w-4 h-4 text-[#b3893b]" />
-              <h3 className="font-display text-base font-bold uppercase tracking-wider text-zinc-100">
-                {t(lang, 'title.openWorldSelect')}
-              </h3>
+        {/* Right Column: Official 3-Map Selector & Daily Missions */}
+        <div className="lg:col-span-6 flex flex-col gap-4">
+          <section className="bg-zinc-900/95 border border-zinc-800 rounded-xl p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-800">
+              <div className="flex items-center gap-2">
+                <MapIcon className="w-4 h-4 text-[#b3893b]" />
+                <h3 className="font-display text-base font-bold uppercase tracking-wider text-zinc-100">
+                  {t(lang, 'title.openWorldSelect')}
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowFullMapModal(true)}
+                className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-200 hover:text-white bg-zinc-950 border border-zinc-800 hover:border-zinc-600 px-2.5 py-1 rounded-md transition whitespace-nowrap"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Atlas</span>
+              </button>
             </div>
-            <button
-              onClick={() => setShowFullMapModal(true)}
-              className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-200 hover:text-white bg-zinc-950 border border-zinc-800 hover:border-zinc-600 px-2.5 py-1 rounded-md transition whitespace-nowrap"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span>Atlas</span>
-            </button>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
-            <button
-              type="button"
-              onClick={() => setShowFullMapModal(true)}
-              className="sm:col-span-5 relative group rounded-lg overflow-hidden border border-zinc-700 bg-zinc-200 min-h-[190px]"
-              title="Ampliar Mapa Oficial dos 3 Territórios"
-            >
-              <img
-                src="/assets/aistudio/1795733062242_b5391972.jpg"
-                alt="Mapa Oficial: The Jounnte, The Chamed e The Laymed"
-                className="w-full h-full object-contain bg-[#ebeae6] p-1 grayscale-[20%] group-hover:scale-[1.02] transition-transform"
-              />
-              <span className="absolute bottom-2 right-2 bg-zinc-950/90 text-stone-200 text-[10px] font-bold px-2 py-0.5 rounded border border-zinc-700">
-                Ampliar
-              </span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
+              <button
+                type="button"
+                onClick={() => setShowFullMapModal(true)}
+                className="sm:col-span-5 relative group rounded-lg overflow-hidden border border-zinc-700 bg-zinc-200 min-h-[190px]"
+                title="Ampliar Mapa Oficial dos 3 Territórios"
+              >
+                <img
+                  src="/assets/aistudio/1795733062242_b5391972.jpg"
+                  alt="Mapa Oficial: The Jounnte, The Chamed e The Laymed"
+                  className="w-full h-full object-contain bg-[#ebeae6] p-1 grayscale-[20%] group-hover:scale-[1.02] transition-transform"
+                />
+                <span className="absolute bottom-2 right-2 bg-zinc-950/90 text-stone-200 text-[10px] font-bold px-2 py-0.5 rounded border border-zinc-700">
+                  Ampliar
+                </span>
+              </button>
 
-            <div className="sm:col-span-7 flex flex-col gap-2">
-              {GAME_MAPS.map((map) => {
-                const isSelected = map.id === activeMap.id;
-                const mText = localizeMapInfo(map.id, lang);
-                return (
-                  <button
-                    key={map.id}
-                    type="button"
-                    onClick={() => onSelectMap(map.id)}
-                    className={`text-left p-3 rounded-lg border transition-all ${
-                      isSelected
-                        ? 'bg-zinc-950 border-[#b3893b]'
-                        : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-600'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        {getMapIcon(map.biome, isSelected)}
-                        <span className="text-xs font-bold text-zinc-100">{mText.name}</span>
+              <div className="sm:col-span-7 flex flex-col gap-2">
+                {GAME_MAPS.map((map) => {
+                  const isSelected = map.id === activeMap.id;
+                  const mText = localizeMapInfo(map.id, lang);
+                  return (
+                    <button
+                      key={map.id}
+                      type="button"
+                      onClick={() => onSelectMap(map.id)}
+                      className={`text-left p-3 rounded-lg border transition-all ${
+                        isSelected
+                          ? 'bg-zinc-950 border-[#b3893b]'
+                          : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {getMapIcon(map.biome, isSelected)}
+                          <span className="text-xs font-bold text-zinc-100">{mText.name}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono font-bold uppercase ${
+                            isSelected ? 'text-[#b3893b]' : 'text-zinc-500'
+                          }`}
+                        >
+                          {isSelected ? t(lang, 'common.active') : t(lang, 'garage.select')}
+                        </span>
                       </div>
-                      <span
-                        className={`text-[10px] font-mono font-bold uppercase ${
-                          isSelected ? 'text-[#b3893b]' : 'text-zinc-500'
-                        }`}
-                      >
-                        {isSelected ? t(lang, 'common.active') : t(lang, 'garage.select')}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-zinc-400 mt-1 line-clamp-1">{mText.subtitle}</p>
-                    <p className="text-[10px] text-zinc-500 mt-1.5 leading-snug">
-                      {mText.districts.join(' · ')}
-                    </p>
-                  </button>
-                );
-              })}
+                      <p className="text-[11px] text-zinc-400 mt-1 line-clamp-1">{mText.subtitle}</p>
+                      <p className="text-[10px] text-zinc-500 mt-1.5 leading-snug">
+                        {mText.districts.join(' · ')}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+
+          {onStartDailyMission &&
+            onClaimDailyMission &&
+            onClaimDailyMissionBonus &&
+            onRerollDailyMission && (
+              <DailyMissionsPanel
+                profile={profile}
+                onStartMission={onStartDailyMission}
+                onClaimMission={onClaimDailyMission}
+                onClaimBonus={onClaimDailyMissionBonus}
+                onRerollMission={onRerollDailyMission}
+              />
+            )}
+        </div>
       </div>
 
       {/* Footer Utility Actions */}
@@ -502,6 +622,84 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           profile={profile}
           onClaim={onClaimDailyCheckIn}
         />
+      )}
+
+      {/* Training Mode Selection Modal (Guided vs Advanced No-Police) */}
+      {showTrainingModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setShowTrainingModal(false)}
+        >
+          <div
+            className="relative max-w-lg w-full bg-zinc-900 border border-zinc-700 rounded-xl p-5 flex flex-col gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-zinc-800">
+              <div className="flex items-center gap-2.5">
+                <GraduationCap className="w-5 h-5 text-[#b3893b] shrink-0" />
+                <div>
+                  <h3 className="text-base font-display font-bold text-zinc-100 uppercase tracking-wider">
+                    {t(lang, 'training.modalTitle')}
+                  </h3>
+                  <p className="text-xs text-zinc-400">{t(lang, 'training.modalSubtitle')}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTrainingModal(false)}
+                className="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTrainingModal(false);
+                  onNavigate('tutorial');
+                }}
+                className="text-left p-4 rounded-xl bg-zinc-950 hover:bg-zinc-950/90 border border-zinc-800 hover:border-[#b3893b] transition flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-[#b3893b]" />
+                    {t(lang, 'training.guidedTitle')}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#b3893b] uppercase">
+                    {t(lang, 'training.guidedStart')}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  {t(lang, 'training.guidedDesc')}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTrainingModal(false);
+                  onNavigate('training_free');
+                }}
+                className="text-left p-4 rounded-xl bg-zinc-950 hover:bg-zinc-950/90 border border-zinc-800 hover:border-amber-400 transition flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                    <Compass className="w-4 h-4 text-amber-400" />
+                    {t(lang, 'training.advancedTitle')}
+                  </span>
+                  <span className="text-[11px] font-bold text-amber-400 uppercase">
+                    {t(lang, 'training.advancedStart')}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  {t(lang, 'training.advancedDesc')}
+                </p>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -4,6 +4,26 @@ import { LocomotionMode, CutsceneSfx, VehicleCategory } from '../types/game';
 
 export type CityEnvironment = 'rain' | 'intersection' | 'highway';
 export type GroundSurfaceType = 'concrete' | 'wood';
+export type PhysicsSurfaceType = 'concrete' | 'wood' | 'sand' | 'wet';
+
+export interface EngineAudioTelemetry {
+  rpm?: number;
+  gear?: number;
+  maxSpeedKmh?: number;
+  throttle?: number;
+  brake?: number;
+  steering?: number;
+  isDrifting?: boolean;
+  isAirborne?: boolean;
+}
+
+export interface DriftAudioOptions {
+  speedKmh?: number;
+  surface?: PhysicsSurfaceType;
+  isAirborne?: boolean;
+  steering?: number;
+  isHandbrake?: boolean;
+}
 
 type SampleKey = keyof typeof REAL_AUDIO_ASSETS;
 
@@ -11,15 +31,38 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
 
-  // Fallback synthetic vehicle & pursuit synths (used only until real WAV buffers finish decoding)
+  // Fallback synthetic vehicle & pursuit synths + dynamic engine tone-shaping layer
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
+  private engineBusFilter: BiquadFilterNode | null = null;
+  private engineSubOsc: OscillatorNode | null = null;
+  private engineGrowlOsc: OscillatorNode | null = null;
+  private engineSubFilter: BiquadFilterNode | null = null;
+  private engineSubGain: GainNode | null = null;
+
+  // Turbo / Nitro Spool Layer
+  private turboWhineOsc: OscillatorNode | null = null;
+  private turboNoiseFilter: BiquadFilterNode | null = null;
+  private turboGain: GainNode | null = null;
+
+  // Police Siren
   private sirenOsc1: OscillatorNode | null = null;
   private sirenOsc2: OscillatorNode | null = null;
   private sirenFilter: BiquadFilterNode | null = null;
   private sirenGain: GainNode | null = null;
+
+  // Multi-Layered Dynamic Tire Slip / Drift Bus
   private driftGain: GainNode | null = null;
+  private driftSquealFilter: BiquadFilterNode | null = null;
+  private driftSquealGain: GainNode | null = null;
+  private driftHarmonicFilter: BiquadFilterNode | null = null;
+  private driftHarmonicGain: GainNode | null = null;
+  private driftScrubFilter: BiquadFilterNode | null = null;
+  private driftScrubGain: GainNode | null = null;
+  private driftChatterLfo: OscillatorNode | null = null;
+  private driftChatterDepth: GainNode | null = null;
+
   private sharedNoiseBuffer: AudioBuffer | null = null;
 
   // Real Recorded Audio Buffers & Continuous Loop Buses
@@ -49,6 +92,14 @@ class SoundEngine {
   private isInitialized = false;
   private currentVolume = 0.85;
   private lastSkateTrickAt = 0;
+
+  // Engine Transient State Tracking (Gear shifts & Exhaust overrun pops)
+  private lastEngineGear = 1;
+  private lastEngineRpm = 900;
+  private lastThrottleActive = false;
+  private lastShiftTransientAt = 0;
+  private lastExhaustPopAt = 0;
+  private shiftDipUntil = 0;
 
   public init() {
     if (this.isInitialized && this.ctx) {
@@ -83,7 +134,13 @@ class SoundEngine {
 
       this.sharedNoiseBuffer = noiseBuffer;
 
-      // 1. Subtle fallback engine synth (fades to 0 as soon as real WAV engines decode)
+      // 1. Dynamic Engine Tone-Shaping Bus + Sub-Harmonic Exhaust Growl + Fallback Synth
+      this.engineBusFilter = this.ctx.createBiquadFilter();
+      this.engineBusFilter.type = 'lowpass';
+      this.engineBusFilter.frequency.setValueAtTime(1400, this.ctx.currentTime);
+      this.engineBusFilter.Q.setValueAtTime(1.1, this.ctx.currentTime);
+      this.engineBusFilter.connect(this.masterGain);
+
       this.engineGain = this.ctx.createGain();
       this.engineGain.gain.setValueAtTime(0.0, this.ctx.currentTime);
       this.engineGain.connect(this.masterGain);
@@ -99,6 +156,58 @@ class SoundEngine {
       this.engineOsc2.frequency.setValueAtTime(110, this.ctx.currentTime);
       this.engineOsc2.connect(this.engineGain);
       this.engineOsc2.start();
+
+      // Low-end exhaust rumble & torque load layer (enhances recorded engine WAVs)
+      this.engineSubGain = this.ctx.createGain();
+      this.engineSubGain.gain.setValueAtTime(0.0, this.ctx.currentTime);
+      this.engineSubGain.connect(this.masterGain);
+
+      this.engineSubFilter = this.ctx.createBiquadFilter();
+      this.engineSubFilter.type = 'lowpass';
+      this.engineSubFilter.frequency.setValueAtTime(220, this.ctx.currentTime);
+      this.engineSubFilter.Q.setValueAtTime(1.35, this.ctx.currentTime);
+      this.engineSubFilter.connect(this.engineSubGain);
+
+      this.engineSubOsc = this.ctx.createOscillator();
+      this.engineSubOsc.type = 'triangle';
+      this.engineSubOsc.frequency.setValueAtTime(42, this.ctx.currentTime);
+      this.engineSubOsc.connect(this.engineSubFilter);
+      this.engineSubOsc.start();
+
+      this.engineGrowlOsc = this.ctx.createOscillator();
+      this.engineGrowlOsc.type = 'sawtooth';
+      this.engineGrowlOsc.frequency.setValueAtTime(84, this.ctx.currentTime);
+      const growlTrim = this.ctx.createGain();
+      growlTrim.gain.setValueAtTime(0.45, this.ctx.currentTime);
+      this.engineGrowlOsc.connect(growlTrim);
+      growlTrim.connect(this.engineSubFilter);
+      this.engineGrowlOsc.start();
+
+      // Turbo / Nitro Spool Induction Layer
+      this.turboGain = this.ctx.createGain();
+      this.turboGain.gain.setValueAtTime(0.0, this.ctx.currentTime);
+      this.turboGain.connect(this.masterGain);
+
+      this.turboWhineOsc = this.ctx.createOscillator();
+      this.turboWhineOsc.type = 'sine';
+      this.turboWhineOsc.frequency.setValueAtTime(1650, this.ctx.currentTime);
+      const whineTrim = this.ctx.createGain();
+      whineTrim.gain.setValueAtTime(0.28, this.ctx.currentTime);
+      this.turboWhineOsc.connect(whineTrim);
+      whineTrim.connect(this.turboGain);
+      this.turboWhineOsc.start();
+
+      this.turboNoiseFilter = this.ctx.createBiquadFilter();
+      this.turboNoiseFilter.type = 'bandpass';
+      this.turboNoiseFilter.frequency.setValueAtTime(2600, this.ctx.currentTime);
+      this.turboNoiseFilter.Q.setValueAtTime(3.0, this.ctx.currentTime);
+      this.turboNoiseFilter.connect(this.turboGain);
+
+      const turboNoiseSrc = this.ctx.createBufferSource();
+      turboNoiseSrc.buffer = noiseBuffer;
+      turboNoiseSrc.loop = true;
+      turboNoiseSrc.connect(this.turboNoiseFilter);
+      turboNoiseSrc.start();
 
       // 2. Realistic Dual-Oscillator Horn-Filtered Police Siren (Wail + Yelp)
       this.sirenGain = this.ctx.createGain();
@@ -123,21 +232,60 @@ class SoundEngine {
       this.sirenOsc2.connect(this.sirenFilter);
       this.sirenOsc2.start();
 
-      // 3. Drift Tire Screech Noise
+      // 3. Multi-Layered Dynamic Drift Tire Screech & Surface Scrub Bus
       this.driftGain = this.ctx.createGain();
       this.driftGain.gain.setValueAtTime(0.0, this.ctx.currentTime);
-
-      const driftFilter = this.ctx.createBiquadFilter();
-      driftFilter.type = 'bandpass';
-      driftFilter.frequency.setValueAtTime(1750, this.ctx.currentTime);
-      driftFilter.Q.setValueAtTime(3.2, this.ctx.currentTime);
-      driftFilter.connect(this.driftGain);
       this.driftGain.connect(this.masterGain);
 
       const driftNoiseSource = this.ctx.createBufferSource();
       driftNoiseSource.buffer = noiseBuffer;
       driftNoiseSource.loop = true;
-      driftNoiseSource.connect(driftFilter);
+
+      // Layer A: Primary Resonant Tire Squeal + Stick-Slip Chatter LFO
+      this.driftSquealGain = this.ctx.createGain();
+      this.driftSquealGain.gain.setValueAtTime(0.75, this.ctx.currentTime);
+      this.driftSquealGain.connect(this.driftGain);
+
+      this.driftSquealFilter = this.ctx.createBiquadFilter();
+      this.driftSquealFilter.type = 'bandpass';
+      this.driftSquealFilter.frequency.setValueAtTime(1680, this.ctx.currentTime);
+      this.driftSquealFilter.Q.setValueAtTime(5.2, this.ctx.currentTime);
+      this.driftSquealFilter.connect(this.driftSquealGain);
+      driftNoiseSource.connect(this.driftSquealFilter);
+
+      this.driftChatterLfo = this.ctx.createOscillator();
+      this.driftChatterLfo.type = 'sine';
+      this.driftChatterLfo.frequency.setValueAtTime(18.5, this.ctx.currentTime);
+      this.driftChatterDepth = this.ctx.createGain();
+      this.driftChatterDepth.gain.setValueAtTime(145, this.ctx.currentTime);
+      this.driftChatterLfo.connect(this.driftChatterDepth);
+      this.driftChatterDepth.connect(this.driftSquealFilter.frequency);
+      this.driftChatterLfo.start();
+
+      // Layer B: Upper Tire Howl Harmonic (adds bite during aggressive drift angles)
+      this.driftHarmonicGain = this.ctx.createGain();
+      this.driftHarmonicGain.gain.setValueAtTime(0.35, this.ctx.currentTime);
+      this.driftHarmonicGain.connect(this.driftGain);
+
+      this.driftHarmonicFilter = this.ctx.createBiquadFilter();
+      this.driftHarmonicFilter.type = 'bandpass';
+      this.driftHarmonicFilter.frequency.setValueAtTime(2480, this.ctx.currentTime);
+      this.driftHarmonicFilter.Q.setValueAtTime(6.0, this.ctx.currentTime);
+      this.driftHarmonicFilter.connect(this.driftHarmonicGain);
+      driftNoiseSource.connect(this.driftHarmonicFilter);
+
+      // Layer C: Asphalt Scrub / Loose Dirt / Wet Spray Friction Bed
+      this.driftScrubGain = this.ctx.createGain();
+      this.driftScrubGain.gain.setValueAtTime(0.45, this.ctx.currentTime);
+      this.driftScrubGain.connect(this.driftGain);
+
+      this.driftScrubFilter = this.ctx.createBiquadFilter();
+      this.driftScrubFilter.type = 'bandpass';
+      this.driftScrubFilter.frequency.setValueAtTime(620, this.ctx.currentTime);
+      this.driftScrubFilter.Q.setValueAtTime(1.1, this.ctx.currentTime);
+      this.driftScrubFilter.connect(this.driftScrubGain);
+      driftNoiseSource.connect(this.driftScrubFilter);
+
       driftNoiseSource.start();
 
       // 4. Dynamic City Soundscape Subgraphs
@@ -216,6 +364,12 @@ class SoundEngine {
       filter.connect(gainNode);
       gainNode.connect(this.ambienceMasterGain);
       this.windSampleFilter = filter;
+    } else if (
+      (key === 'carEngineJaguar' || key === 'carEngineMini' || key === 'motorcycleLoop') &&
+      this.engineBusFilter
+    ) {
+      src.connect(gainNode);
+      gainNode.connect(this.engineBusFilter);
     } else {
       src.connect(gainNode);
       gainNode.connect(this.masterGain);
@@ -408,17 +562,128 @@ class SoundEngine {
     }
   }
 
+  private playGearShiftTransient(isUpshift: boolean, hasTurbo: boolean) {
+    if (!this.ctx || !this.masterGain) return;
+    const perfNow = performance.now();
+    if (perfNow - this.lastShiftTransientAt < 230) return;
+    this.lastShiftTransientAt = perfNow;
+
+    const now = this.ctx.currentTime;
+    if (isUpshift) {
+      // Brief pneumatic clutch/shift cut window
+      this.shiftDipUntil = perfNow + 70;
+    }
+
+    try {
+      // Mechanical transmission clunk / exhaust bark
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(isUpshift ? 115 : 165, now);
+      osc.frequency.exponentialRampToValueAtTime(isUpshift ? 48 : 68, now + 0.085);
+      gain.gain.setValueAtTime(isUpshift ? 0.14 : 0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.002, now + 0.09);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.095);
+
+      // Turbo wastegate blow-off flutter on upshift for JDM / Super / Sport Bikes
+      if (isUpshift && hasTurbo && this.sharedNoiseBuffer) {
+        const blow = this.ctx.createBufferSource();
+        blow.buffer = this.sharedNoiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(3400, now);
+        bp.frequency.exponentialRampToValueAtTime(1650, now + 0.14);
+        bp.Q.setValueAtTime(3.2, now);
+
+        const bGain = this.ctx.createGain();
+        bGain.gain.setValueAtTime(0.11, now);
+        bGain.gain.exponentialRampToValueAtTime(0.002, now + 0.15);
+
+        blow.connect(bp);
+        bp.connect(bGain);
+        bGain.connect(this.masterGain);
+        blow.start(now, Math.random() * 0.4, 0.16);
+      }
+    } catch {
+      // Ignore shift transient errors
+    }
+  }
+
+  private playExhaustOverrunPop(intensity = 1.0) {
+    if (!this.ctx || !this.masterGain) return;
+    const perfNow = performance.now();
+    if (perfNow - this.lastExhaustPopAt < 680) return;
+    this.lastExhaustPopAt = perfNow;
+
+    try {
+      const now = this.ctx.currentTime;
+      const bursts = Math.random() > 0.42 ? 2 : 1;
+      for (let i = 0; i < bursts; i++) {
+        const t0 = now + i * (0.065 + Math.random() * 0.045);
+        const popGainAmt = (0.12 + Math.random() * 0.06) * Math.min(1.2, intensity);
+
+        const thump = this.ctx.createOscillator();
+        const tGain = this.ctx.createGain();
+        thump.type = 'triangle';
+        thump.frequency.setValueAtTime(135 + Math.random() * 35, t0);
+        thump.frequency.exponentialRampToValueAtTime(42, t0 + 0.065);
+        tGain.gain.setValueAtTime(popGainAmt, t0);
+        tGain.gain.exponentialRampToValueAtTime(0.002, t0 + 0.075);
+        thump.connect(tGain);
+        tGain.connect(this.masterGain);
+        thump.start(t0);
+        thump.stop(t0 + 0.08);
+
+        if (this.sharedNoiseBuffer) {
+          const crack = this.ctx.createBufferSource();
+          crack.buffer = this.sharedNoiseBuffer;
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(980 + Math.random() * 480, t0);
+          bp.Q.setValueAtTime(1.8, t0);
+          const cGain = this.ctx.createGain();
+          cGain.gain.setValueAtTime(popGainAmt * 0.9, t0);
+          cGain.gain.exponentialRampToValueAtTime(0.002, t0 + 0.06);
+          crack.connect(bp);
+          bp.connect(cGain);
+          cGain.connect(this.masterGain);
+          crack.start(t0, Math.random() * 0.5, 0.07);
+        }
+      }
+    } catch {
+      // Ignore overrun pop errors
+    }
+  }
+
   public updateEngineSound(
     speedKmh: number,
     isAccelerating: boolean,
     isNitro: boolean,
     mode: LocomotionMode = 'car',
-    surface: GroundSurfaceType = 'concrete'
+    surface: GroundSurfaceType = 'concrete',
+    telemetry?: EngineAudioTelemetry
   ) {
     if (!this.ctx || !this.engineOsc1 || !this.engineOsc2 || !this.engineGain) return;
 
     const now = this.ctx.currentTime;
+    const perfNow = performance.now();
     const absSpeed = Math.abs(speedKmh);
+    const maxRef = Math.max(120, telemetry?.maxSpeedKmh ?? 240);
+    const speedRatio = Math.min(1.25, absSpeed / maxRef);
+    const throttle = telemetry?.throttle ?? (isAccelerating ? 1 : 0);
+    const isAirborne = Boolean(telemetry?.isAirborne);
+    const isDrifting = Boolean(telemetry?.isDrifting);
+
+    // Compute normalized RPM (0 at 850rpm idle -> 1 at 8200rpm redline)
+    const fallbackGear =
+      absSpeed > 215 ? 5 : absSpeed > 155 ? 4 : absSpeed > 98 ? 3 : absSpeed > 45 ? 2 : 1;
+    const gear = telemetry?.gear ?? fallbackGear;
+    const fallbackRpm = 900 + (absSpeed % 52) * 118 + (throttle > 0.2 ? 450 : 0) + (isNitro ? 950 : 0);
+    const rawRpm = telemetry?.rpm ?? fallbackRpm;
+    const rpmNorm = Math.max(0, Math.min(1.12, (rawRpm - 850) / 7350));
 
     // Silence all real locomotion loops by default unless active for current mode
     let targetJaguar = 0;
@@ -428,12 +693,19 @@ class SoundEngine {
     let targetFootConcrete = 0;
     let targetFootWood = 0;
     let synthFallbackGain = 0;
+    let targetSubGain = 0;
+    let targetSubFreq = 44;
+    let targetSubCutoff = 200;
+    let targetBusCutoff = 1600;
+    let targetBusQ = 1.0;
+    let targetTurboGain = 0;
+    let targetTurboFreq = 1800;
+
+    const shiftDipScale = perfNow < this.shiftDipUntil ? 0.56 : 1.0;
 
     if (mode === 'car') {
-      const useJaguar =
-        this.vehicleCategory === 'super' ||
-        this.vehicleCategory === 'muscle' ||
-        this.vehicleCategory === 'police';
+      const cat = this.vehicleCategory;
+      const useJaguar = cat === 'super' || cat === 'muscle' || cat === 'police';
       const preferredKey: SampleKey = useJaguar ? 'carEngineJaguar' : 'carEngineMini';
       const altKey: SampleKey = useJaguar ? 'carEngineMini' : 'carEngineJaguar';
       const activeKey = this.realLoopGains[preferredKey]
@@ -442,40 +714,114 @@ class SoundEngine {
         ? altKey
         : null;
 
+      // Detect gear shifts & high-RPM throttle-lift exhaust crackles
+      if (gear !== this.lastEngineGear && absSpeed > 18) {
+        const hasTurbo = cat === 'jdm' || cat === 'super';
+        if (gear > this.lastEngineGear && throttle > 0.25) {
+          this.playGearShiftTransient(true, hasTurbo);
+        } else if (gear < this.lastEngineGear && throttle < 0.15 && absSpeed > 42) {
+          this.playGearShiftTransient(false, false);
+          this.playExhaustOverrunPop(0.85);
+        }
+      } else if (this.lastThrottleActive && !isAccelerating && this.lastEngineRpm > 5400 && absSpeed > 45) {
+        this.playExhaustOverrunPop(cat === 'muscle' || cat === 'super' ? 1.15 : 0.9);
+      }
+
+      // Character curves per category
+      const baseRate = cat === 'muscle' ? 0.72 : cat === 'super' ? 0.84 : cat === 'police' ? 0.76 : 0.79;
+      const rpmRateSpan = cat === 'super' ? 1.18 : cat === 'jdm' ? 1.06 : cat === 'muscle' ? 0.94 : 0.98;
+      const rate = Math.min(
+        2.15,
+        Math.max(
+          0.68,
+          baseRate +
+            rpmNorm * rpmRateSpan +
+            (isNitro ? 0.2 : 0) +
+            (isAirborne && throttle > 0 ? 0.08 : 0) +
+            (isDrifting ? 0.06 : 0)
+        )
+      );
+
+      // Open exhaust low-pass filter dynamically under throttle load + RPM
+      const minCutoff = cat === 'muscle' ? 520 : cat === 'super' ? 760 : 620;
+      const maxCutoff = cat === 'muscle' ? 2850 : cat === 'super' ? 4600 : 3900;
+      targetBusCutoff =
+        minCutoff +
+        Math.pow(rpmNorm, 0.85) * (maxCutoff - minCutoff) * (0.48 + 0.52 * throttle) +
+        (isNitro ? 750 : 0);
+      targetBusQ = 0.9 + throttle * 0.75 + (isNitro ? 0.35 : 0);
+
+      // Sub-harmonic cylinder/exhaust rumble layer
+      targetSubFreq =
+        (cat === 'muscle' ? 32 : cat === 'super' ? 46 : 38) +
+        rpmNorm * (cat === 'muscle' ? 68 : cat === 'super' ? 105 : 86);
+      targetSubCutoff =
+        (cat === 'muscle' ? 190 : 165) + rpmNorm * 320 + throttle * 160 + (isNitro ? 120 : 0);
+      targetSubGain =
+        (cat === 'muscle' ? 0.065 : 0.042) +
+        throttle * (cat === 'muscle' ? 0.065 : 0.045) +
+        rpmNorm * 0.03 +
+        (isNitro ? 0.025 : 0);
+
+      // Turbo spool / nitro whine (strongest on JDM/Super high RPM or during Nitro)
+      const turboSpoolRatio =
+        cat === 'jdm' || cat === 'super'
+          ? Math.max(0, (rpmNorm - 0.42) / 0.65) * throttle
+          : 0;
+      const nitroFactor = isNitro ? 1.0 : 0.0;
+      const combinedTurbo = Math.min(1, turboSpoolRatio * 0.58 + nitroFactor * 0.88);
+      targetTurboFreq = 1450 + rpmNorm * 1850 + (isNitro ? 750 : 0);
+      targetTurboGain = combinedTurbo * (isNitro ? 0.085 : 0.042);
+
       if (activeKey && this.realLoopSources[activeKey]) {
-        const rate = Math.min(
-          1.95,
-          Math.max(0.76, 0.78 + (absSpeed / 260) * 0.92 + (isAccelerating ? 0.14 : 0) + (isNitro ? 0.22 : 0))
-        );
-        this.realLoopSources[activeKey]!.playbackRate.setTargetAtTime(rate, now, 0.08);
-        const vol = isAccelerating ? 0.42 : absSpeed > 12 ? 0.26 : 0.14;
+        this.realLoopSources[activeKey]!.playbackRate.setTargetAtTime(rate, now, 0.055);
+        const loadVol =
+          (0.15 + throttle * 0.22 + rpmNorm * 0.14 + (isNitro ? 0.08 : 0) + (isDrifting ? 0.04 : 0)) *
+          shiftDipScale;
+        const vol = Math.min(0.56, loadVol);
         if (activeKey === 'carEngineJaguar') targetJaguar = vol;
         else targetMini = vol;
       } else {
-        const baseFreq = 45 + absSpeed * 1.5 + (isAccelerating ? 20 : 0);
-        this.engineOsc1.frequency.setTargetAtTime(Math.min(480, baseFreq), now, 0.08);
-        this.engineOsc2.frequency.setTargetAtTime(Math.min(720, baseFreq * 1.5), now, 0.08);
-        synthFallbackGain = isAccelerating ? 0.08 : 0.03;
+        const baseFreq = 42 + rpmNorm * 145 + (throttle > 0 ? 18 : 0);
+        this.engineOsc1.frequency.setTargetAtTime(Math.min(480, baseFreq), now, 0.06);
+        this.engineOsc2.frequency.setTargetAtTime(Math.min(720, baseFreq * 1.5), now, 0.06);
+        synthFallbackGain = (0.03 + throttle * 0.055 + rpmNorm * 0.035) * shiftDipScale;
       }
     } else if (mode === 'motorcycle') {
+      if (gear > this.lastEngineGear && throttle > 0.25 && absSpeed > 20) {
+        this.playGearShiftTransient(true, true);
+      } else if (this.lastThrottleActive && !isAccelerating && this.lastEngineRpm > 5600 && absSpeed > 38) {
+        this.playExhaustOverrunPop(0.75);
+      }
+
+      const rate = Math.min(
+        2.1,
+        Math.max(0.8, 0.82 + rpmNorm * 1.08 + (isNitro ? 0.2 : 0) + (isAirborne && throttle > 0 ? 0.1 : 0))
+      );
+      targetBusCutoff = 850 + rpmNorm * 3800 * (0.5 + 0.5 * throttle) + (isNitro ? 650 : 0);
+      targetBusQ = 1.15 + throttle * 0.65;
+
+      targetSubFreq = 54 + rpmNorm * 124;
+      targetSubCutoff = 220 + rpmNorm * 360 + throttle * 140;
+      targetSubGain = 0.025 + throttle * 0.038 + rpmNorm * 0.025;
+
+      targetTurboFreq = 2100 + rpmNorm * 1900;
+      targetTurboGain = isNitro ? 0.075 : Math.max(0, rpmNorm - 0.72) * throttle * 0.025;
+
       if (this.realLoopGains.motorcycleLoop && this.realLoopSources.motorcycleLoop) {
-        const rate = Math.min(
-          1.85,
-          Math.max(0.82, 0.85 + (absSpeed / 220) * 0.85 + (isAccelerating ? 0.14 : 0) + (isNitro ? 0.2 : 0))
-        );
-        this.realLoopSources.motorcycleLoop.playbackRate.setTargetAtTime(rate, now, 0.08);
-        targetMoto = isAccelerating ? 0.36 : absSpeed > 10 ? 0.22 : 0.11;
+        this.realLoopSources.motorcycleLoop.playbackRate.setTargetAtTime(rate, now, 0.055);
+        targetMoto = Math.min(0.46, (0.12 + throttle * 0.2 + rpmNorm * 0.12 + (isNitro ? 0.07 : 0)) * shiftDipScale);
       } else {
-        const baseFreq = (45 + absSpeed * 1.6) * 1.4;
-        this.engineOsc1.frequency.setTargetAtTime(Math.min(620, baseFreq), now, 0.08);
-        this.engineOsc2.frequency.setTargetAtTime(Math.min(820, baseFreq * 1.4), now, 0.08);
-        synthFallbackGain = isAccelerating ? 0.07 : 0.025;
+        const baseFreq = (48 + rpmNorm * 165) * 1.45;
+        this.engineOsc1.frequency.setTargetAtTime(Math.min(640, baseFreq), now, 0.06);
+        this.engineOsc2.frequency.setTargetAtTime(Math.min(860, baseFreq * 1.4), now, 0.06);
+        synthFallbackGain = (0.025 + throttle * 0.045 + rpmNorm * 0.025) * shiftDipScale;
       }
     } else if (mode === 'skateboard') {
       if (this.realLoopGains.skateTricks && this.realLoopSources.skateTricks) {
         const rate = Math.min(1.45, Math.max(0.8, 0.82 + (absSpeed / 54) * 0.55));
         this.realLoopSources.skateTricks.playbackRate.setTargetAtTime(rate, now, 0.08);
-        targetSkate = absSpeed > 3 ? Math.min(0.32, (absSpeed / 48) * 0.32) : 0;
+        targetSkate = absSpeed > 3 && !isAirborne ? Math.min(0.32, (absSpeed / 48) * 0.32) : 0;
       }
     } else if (mode === 'bicycle') {
       const whirrFreq = 120 + absSpeed * 2.1;
@@ -483,7 +829,7 @@ class SoundEngine {
       this.engineOsc2.frequency.setTargetAtTime(whirrFreq * 1.25, now, 0.08);
       synthFallbackGain = absSpeed > 4 ? Math.min(0.024, (absSpeed / 70) * 0.024) : 0;
     } else if (mode === 'on_foot') {
-      if (absSpeed > 1.5) {
+      if (absSpeed > 1.5 && !isAirborne) {
         const rate = Math.min(1.5, Math.max(0.85, 0.85 + (absSpeed / 28) * 0.58));
         if (surface === 'wood' && this.realLoopGains.footstepsWood && this.realLoopSources.footstepsWood) {
           this.realLoopSources.footstepsWood.playbackRate.setTargetAtTime(rate, now, 0.08);
@@ -505,13 +851,43 @@ class SoundEngine {
       synthFallbackGain = isAccelerating ? 0.08 : absSpeed > 3 ? 0.04 : 0.015;
     }
 
-    this.engineGain.gain.setTargetAtTime(synthFallbackGain, now, 0.08);
-    this.realLoopGains.carEngineJaguar?.gain.setTargetAtTime(targetJaguar, now, 0.09);
-    this.realLoopGains.carEngineMini?.gain.setTargetAtTime(targetMini, now, 0.09);
-    this.realLoopGains.motorcycleLoop?.gain.setTargetAtTime(targetMoto, now, 0.09);
-    this.realLoopGains.skateTricks?.gain.setTargetAtTime(targetSkate, now, 0.09);
-    this.realLoopGains.footstepsConcrete?.gain.setTargetAtTime(targetFootConcrete, now, 0.08);
-    this.realLoopGains.footstepsWood?.gain.setTargetAtTime(targetFootWood, now, 0.08);
+    this.lastEngineGear = gear;
+    this.lastEngineRpm = rawRpm;
+    this.lastThrottleActive = isAccelerating || throttle > 0.25;
+
+    // Apply smooth audio parameters
+    if (this.engineBusFilter) {
+      this.engineBusFilter.frequency.setTargetAtTime(targetBusCutoff, now, 0.06);
+      this.engineBusFilter.Q.setTargetAtTime(targetBusQ, now, 0.06);
+    }
+    if (this.engineSubOsc && this.engineGrowlOsc && this.engineSubFilter && this.engineSubGain) {
+      this.engineSubOsc.frequency.setTargetAtTime(targetSubFreq * 0.5, now, 0.055);
+      this.engineGrowlOsc.frequency.setTargetAtTime(targetSubFreq, now, 0.055);
+      this.engineSubFilter.frequency.setTargetAtTime(targetSubCutoff, now, 0.06);
+      this.engineSubGain.gain.setTargetAtTime(targetSubGain, now, 0.07);
+    }
+    if (this.turboWhineOsc && this.turboNoiseFilter && this.turboGain) {
+      this.turboWhineOsc.frequency.setTargetAtTime(targetTurboFreq, now, 0.07);
+      this.turboNoiseFilter.frequency.setTargetAtTime(targetTurboFreq * 1.15, now, 0.07);
+      this.turboGain.gain.setTargetAtTime(targetTurboGain, now, 0.08);
+    }
+
+    // Extra responsiveness when fading to zero (e.g. pause / photo mode / busted)
+    const engineTc = speedKmh === 0 && mode === 'on_foot' && !isAccelerating ? 0.045 : 0.075;
+    this.engineGain.gain.setTargetAtTime(synthFallbackGain, now, engineTc);
+    this.realLoopGains.carEngineJaguar?.gain.setTargetAtTime(targetJaguar, now, engineTc);
+    this.realLoopGains.carEngineMini?.gain.setTargetAtTime(targetMini, now, engineTc);
+    this.realLoopGains.motorcycleLoop?.gain.setTargetAtTime(targetMoto, now, engineTc);
+    this.realLoopGains.skateTricks?.gain.setTargetAtTime(targetSkate, now, engineTc);
+    this.realLoopGains.footstepsConcrete?.gain.setTargetAtTime(targetFootConcrete, now, engineTc);
+    this.realLoopGains.footstepsWood?.gain.setTargetAtTime(targetFootWood, now, engineTc);
+
+    // Silence drift if engine is explicitly parked at 0 speed on foot (pause/photo mode guard)
+    if (speedKmh === 0 && mode === 'on_foot' && !isAccelerating) {
+      this.updateDriftSound(0);
+    } else if (speedRatio < 0.02 && this.driftGain) {
+      this.driftGain.gain.setTargetAtTime(0, now, 0.05);
+    }
   }
 
   public playSkateTrickSound() {
@@ -615,10 +991,69 @@ class SoundEngine {
     }
   }
 
-  public updateDriftSound(driftSlip: number) {
+  public updateDriftSound(driftSlip: number, options?: DriftAudioOptions) {
     if (!this.ctx || !this.driftGain) return;
-    const gain = Math.min(0.24, Math.max(0, (driftSlip - 0.25) * 0.36));
-    this.driftGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.05);
+    const now = this.ctx.currentTime;
+
+    const speedKmh = Math.abs(options?.speedKmh ?? 85);
+    const isAirborne = Boolean(options?.isAirborne);
+    const surface: PhysicsSurfaceType = options?.surface ?? 'concrete';
+    const isHandbrake = Boolean(options?.isHandbrake);
+    const isWet = surface === 'wet' || this.currentEnv === 'rain';
+    const isSand = surface === 'sand';
+
+    if (isAirborne || driftSlip <= 0.14 || speedKmh < 12) {
+      this.driftGain.gain.setTargetAtTime(0, now, 0.045);
+      return;
+    }
+
+    // Progressive tire slip curve + speed energy weight
+    const rawSlip = Math.min(1, Math.max(0, (driftSlip - 0.14) / 0.56));
+    const speedEnergy = Math.min(1.15, Math.max(0.22, speedKmh / 140));
+    const masterDriftLevel = Math.min(0.32, Math.pow(rawSlip, 0.85) * speedEnergy * (isHandbrake ? 0.30 : 0.25));
+
+    this.driftGain.gain.setTargetAtTime(masterDriftLevel, now, 0.04);
+
+    // Layer A: Resonant Tire Squeal + Stick-Slip Chatter
+    if (this.driftSquealFilter && this.driftSquealGain && this.driftChatterLfo && this.driftChatterDepth) {
+      const squealFreq =
+        surface === 'wood'
+          ? 1120 + rawSlip * 460 + speedEnergy * 240
+          : 1320 + rawSlip * 720 + speedEnergy * 380;
+      const squealQ = isSand ? 1.8 : isWet ? 3.0 : 4.4 + rawSlip * 2.8;
+      const squealMix = isSand ? 0.16 : isWet ? 0.38 : 0.88;
+
+      this.driftSquealFilter.frequency.setTargetAtTime(squealFreq, now, 0.045);
+      this.driftSquealFilter.Q.setTargetAtTime(squealQ, now, 0.05);
+      this.driftSquealGain.gain.setTargetAtTime(squealMix, now, 0.05);
+
+      // LFO stick-slip oscillation rate increases slightly with speed & steering load
+      this.driftChatterLfo.frequency.setTargetAtTime(14.5 + speedEnergy * 8.5, now, 0.08);
+      this.driftChatterDepth.gain.setTargetAtTime(isSand ? 40 : 125 + rawSlip * 140, now, 0.06);
+    }
+
+    // Layer B: Upper Tire Howl Harmonic
+    if (this.driftHarmonicFilter && this.driftHarmonicGain) {
+      const harmFreq = 2050 + rawSlip * 960 + speedEnergy * 420;
+      const harmMix = isSand ? 0.05 : isWet ? 0.15 : Math.max(0.08, (rawSlip - 0.15) * 0.62);
+      this.driftHarmonicFilter.frequency.setTargetAtTime(harmFreq, now, 0.05);
+      this.driftHarmonicGain.gain.setTargetAtTime(harmMix, now, 0.05);
+    }
+
+    // Layer C: Surface Scrub (Dry Asphalt / Wood Deck / Loose Sand / Wet Spray Hiss)
+    if (this.driftScrubFilter && this.driftScrubGain) {
+      const scrubFreq = isWet
+        ? 2550 + speedEnergy * 1150
+        : isSand
+        ? 760 + speedEnergy * 420
+        : surface === 'wood'
+        ? 420 + speedEnergy * 240
+        : 540 + speedEnergy * 340;
+      const scrubMix = isWet ? 0.92 : isSand ? 1.15 : 0.52 + rawSlip * 0.25;
+      this.driftScrubFilter.frequency.setTargetAtTime(scrubFreq, now, 0.05);
+      this.driftScrubFilter.Q.setTargetAtTime(isWet ? 0.9 : isSand ? 0.85 : 1.25, now, 0.05);
+      this.driftScrubGain.gain.setTargetAtTime(scrubMix, now, 0.05);
+    }
   }
 
   public updatePoliceSiren(heatLevel: number, copDistance: number, isPursuing = true) {
@@ -754,17 +1189,54 @@ class SoundEngine {
   public playNitroSound() {
     if (!this.ctx || !this.masterGain) return;
     try {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(220, this.ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(800, this.ctx.currentTime + 0.35);
-      gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.4);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start();
-      osc.stop(this.ctx.currentTime + 0.42);
+      const now = this.ctx.currentTime;
+
+      // Pressurized nitrous purge / flame whoosh
+      if (this.sharedNoiseBuffer) {
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.sharedNoiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(950, now);
+        bp.frequency.exponentialRampToValueAtTime(3600, now + 0.18);
+        bp.frequency.exponentialRampToValueAtTime(1400, now + 0.48);
+        bp.Q.setValueAtTime(1.6, now);
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.01, now);
+        nGain.gain.linearRampToValueAtTime(0.24, now + 0.04);
+        nGain.gain.exponentialRampToValueAtTime(0.003, now + 0.5);
+
+        noise.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(this.masterGain);
+        noise.start(now, Math.random() * 0.4, 0.52);
+      }
+
+      // Low combustion punch + rising turbine harmonic
+      const subOsc = this.ctx.createOscillator();
+      const subGain = this.ctx.createGain();
+      subOsc.type = 'triangle';
+      subOsc.frequency.setValueAtTime(95, now);
+      subOsc.frequency.exponentialRampToValueAtTime(48, now + 0.25);
+      subGain.gain.setValueAtTime(0.24, now);
+      subGain.gain.exponentialRampToValueAtTime(0.003, now + 0.28);
+      subOsc.connect(subGain);
+      subGain.connect(this.masterGain);
+      subOsc.start(now);
+      subOsc.stop(now + 0.3);
+
+      const spoolOsc = this.ctx.createOscillator();
+      const spoolGain = this.ctx.createGain();
+      spoolOsc.type = 'sine';
+      spoolOsc.frequency.setValueAtTime(480, now);
+      spoolOsc.frequency.exponentialRampToValueAtTime(1650, now + 0.36);
+      spoolGain.gain.setValueAtTime(0.06, now);
+      spoolGain.gain.exponentialRampToValueAtTime(0.003, now + 0.38);
+      spoolOsc.connect(spoolGain);
+      spoolGain.connect(this.masterGain);
+      spoolOsc.start(now);
+      spoolOsc.stop(now + 0.4);
     } catch {
       // Audio fallback
     }
@@ -1020,6 +1492,8 @@ class SoundEngine {
     if (this.ctx) {
       const now = this.ctx.currentTime;
       if (this.engineGain) this.engineGain.gain.setValueAtTime(0, now);
+      if (this.engineSubGain) this.engineSubGain.gain.setValueAtTime(0, now);
+      if (this.turboGain) this.turboGain.gain.setValueAtTime(0, now);
       if (this.sirenGain) this.sirenGain.gain.setValueAtTime(0, now);
       if (this.driftGain) this.driftGain.gain.setValueAtTime(0, now);
       if (this.rainGain) this.rainGain.gain.setValueAtTime(0, now);

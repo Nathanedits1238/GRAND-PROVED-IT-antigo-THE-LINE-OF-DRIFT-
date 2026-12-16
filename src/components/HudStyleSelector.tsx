@@ -1,8 +1,9 @@
 import React from 'react';
 import { Monitor, CheckCircle2, Sliders } from 'lucide-react';
-import { GameLanguage, HudStyleId, ManualHudConfig } from '../types/game';
+import { GameLanguage, HudButtonScales, HudStyleId, ManualHudConfig } from '../types/game';
 import { DEFAULT_MANUAL_HUD, HUD_STYLES } from '../data/gameData';
 import { ManualHudEditor } from './ManualHudEditor';
+import { HudButtonSizeEditor } from './HudButtonSizeEditor';
 import { getGlobalLanguage, localizeHudStyle } from '../i18n/translations';
 
 interface HudStyleSelectorProps {
@@ -10,6 +11,8 @@ interface HudStyleSelectorProps {
   onSelect: (hudStyle: HudStyleId) => void;
   manualHud?: ManualHudConfig;
   onChangeManualHud?: (manualHud: ManualHudConfig) => void;
+  hudButtonScales?: HudButtonScales;
+  onChangeHudButtonScales?: (scales: HudButtonScales) => void;
   compact?: boolean;
   language?: GameLanguage;
 }
@@ -117,6 +120,8 @@ export const HudStyleSelector: React.FC<HudStyleSelectorProps> = ({
   onSelect,
   manualHud,
   onChangeManualHud,
+  hudButtonScales,
+  onChangeHudButtonScales,
   compact = false,
   language
 }) => {
@@ -168,6 +173,14 @@ export const HudStyleSelector: React.FC<HudStyleSelectorProps> = ({
 
       {selectedHud === 'manual' && onChangeManualHud && (
         <ManualHudEditor config={manualHud ?? DEFAULT_MANUAL_HUD} onChange={onChangeManualHud} language={lang} />
+      )}
+
+      {onChangeHudButtonScales && (
+        <HudButtonSizeEditor
+          scales={hudButtonScales}
+          onChange={onChangeHudButtonScales}
+          language={lang}
+        />
       )}
     </div>
   );

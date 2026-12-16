@@ -41,10 +41,16 @@ export interface DifficultyPresetConfig {
   npcCarFactor: number;
   npcPedFactor: number;
 }
-export type CharacterHairStyle = 'short' | 'fade' | 'long' | 'mohawk' | 'cap' | 'helmet';
+export type CharacterHairStyle = 'short' | 'fade' | 'medium' | 'long' | 'elder' | 'mohawk' | 'cap' | 'helmet' | 'buzz';
 export type CharacterAccessory = 'none' | 'glasses' | 'visor' | 'mask' | 'headset';
-export type CharacterBuild = 'slim' | 'athletic' | 'heavy';
+export type CharacterBuild = 'slim' | 'average' | 'athletic' | 'muscular' | 'heavy';
 export type CareerOriginId = 'street_racer' | 'delivery_pro' | 'ex_courier' | 'drift_prodigy';
+export type CharacterJacketStyle = 'bomber' | 'racing_suit' | 'hoodie' | 'tactical_vest' | 'leather' | 'zipper' | 'tank_top';
+export type CharacterJacketFinish = 'matte' | 'leather' | 'carbon';
+export type CharacterGlovesStyle = 'none' | 'racing' | 'tactical';
+export type CharacterEmblemId = 'none' | 'lm_crest' | 'apex_wing' | 'drift_star' | 'tactical_patch';
+export type CharacterFacialHair = 'none' | 'beard_mustache' | 'goatee' | 'stubble';
+export type StoryCharacterId = 'miguel' | 'luca' | 'alan' | 'helena' | 'vargas';
 
 export interface CharacterProfileConfig {
   skinTone: string;
@@ -54,9 +60,31 @@ export interface CharacterProfileConfig {
   shirtColor: string;
   pantsColor: string;
   shoeColor: string;
+  shoeAccentColor?: string;
   accessory: CharacterAccessory;
   build: CharacterBuild;
   originStory: CareerOriginId;
+  jacketStyle?: CharacterJacketStyle;
+  jacketFinish?: CharacterJacketFinish;
+  accentColor?: string;
+  gloves?: CharacterGlovesStyle;
+  emblem?: CharacterEmblemId;
+  facialHair?: CharacterFacialHair;
+  facialHairColor?: string;
+  heightCm?: number;
+}
+
+export interface StoryCharacterProfile {
+  id: StoryCharacterId;
+  name: string;
+  role: string;
+  tier: 'main' | 'secondary' | 'antagonist';
+  heightCm: number;
+  heightLabel: string;
+  buildLabel: string;
+  outfitSummary: string;
+  bio: string;
+  appearance: CharacterProfileConfig;
 }
 
 export interface GpsWaypoint {
@@ -99,7 +127,9 @@ export type HandheldVisualKind =
   | 'ammo_box'
   | 'silencer'
   | 'scope'
-  | 'bag';
+  | 'bag'
+  | 'infinity_blaster'
+  | 'turbo_sneakers';
 
 export interface InventoryItemDef {
   id: string;
@@ -114,6 +144,7 @@ export interface InventoryItemDef {
   weaponDamage?: number;
   weaponRange?: number;
   ammoPerUse?: number;
+  infiniteAmmo?: boolean;
   isBagExpansion?: boolean;
   batteryRestore?: number;
   fuelRestore?: number;
@@ -258,7 +289,7 @@ export interface NearbyVehiclePrompt {
   id: string;
   name: string;
   mode: LocomotionMode;
-  action: 'enter' | 'steal';
+  action: 'enter' | 'steal' | 'steal_police';
   distance: number;
 }
 
@@ -352,6 +383,68 @@ export interface DailyCheckInState {
   history: DailyCheckInRecord[];
 }
 
+export type DailyMissionObjectiveType =
+  | 'drift'
+  | 'speed'
+  | 'escape'
+  | 'cops'
+  | 'interiors'
+  | 'nitro_drift'
+  | 'demolish';
+
+export type DailyMissionDifficulty = 'standard' | 'tactical' | 'elite';
+
+export interface DailyMission {
+  id: string;
+  templateId: string;
+  objectiveType: DailyMissionObjectiveType;
+  mapId: MapId | 'any';
+  targetValue: number;
+  progress: number;
+  rewardCash: number;
+  rewardRep: number;
+  completed: boolean;
+  claimed: boolean;
+  difficultyTier: DailyMissionDifficulty;
+  recommendedHeat?: number;
+}
+
+export interface DailyMissionState {
+  dateKey: string;
+  missions: DailyMission[];
+  bonusClaimed: boolean;
+  bonusCash: number;
+  bonusRep: number;
+  rerollsUsed: number;
+  maxRerolls: number;
+  completedTotalCount: number;
+}
+
+export type HudButtonId =
+  | 'hudStyle'
+  | 'audio'
+  | 'inventory'
+  | 'phone'
+  | 'pause'
+  | 'vehicleAction'
+  | 'enterLocation'
+  | 'pickupItem'
+  | 'benchSit'
+  | 'npcDialogue'
+  | 'photoMode'
+  | 'steerLeft'
+  | 'steerRight'
+  | 'accelerate'
+  | 'brake'
+  | 'driftJump'
+  | 'nitroSprint'
+  | 'joystick'
+  | 'dpad'
+  | 'layoutSwitcher';
+
+export type HudButtonScales = Partial<Record<HudButtonId, number>>;
+export type FreeRoamCharacterId = 'miguel' | 'luca' | 'alan';
+
 export interface PlayerProfile {
   name: string;
   nickname: string;
@@ -363,7 +456,9 @@ export interface PlayerProfile {
   selectedLocomotion?: LocomotionMode;
   hudStyle?: HudStyleId;
   manualHud?: ManualHudConfig;
+  hudButtonScales?: HudButtonScales;
   character?: CharacterProfileConfig;
+  freeRoamCharacterId?: FreeRoamCharacterId;
   careerCreated?: boolean;
   careerTraits?: CareerTraits;
   careerBehavior?: CareerBehaviorStats;
@@ -373,6 +468,7 @@ export interface PlayerProfile {
   tutorialCompleted?: boolean;
   cloudAccountEmail?: string;
   dailyCheckIn?: DailyCheckInState;
+  dailyMissions?: DailyMissionState;
   careerWins: number;
   totalEscapes: number;
   copsDestroyed: number;
@@ -381,11 +477,40 @@ export interface PlayerProfile {
   soundVolume: number;
   musicVolume: number;
   gyroSensitivity: number;
+  steeringDeadzone?: number;
   graphicsQuality: GraphicsQuality;
   difficulty?: DifficultyLevel;
   storyEnding?: string;
   language?: GameLanguage;
+  saveStartedAt?: string;
+  discoveredEasterEggs?: string[];
 }
+
+export type EasterEggId =
+  | 'infinity_blaster'
+  | 'save_date_mural'
+  | 'city_maquette'
+  | 'turbo_sneakers'
+  | 'alan_family_house';
+
+export interface WorldModifierConfig {
+  timeOverride: 'default' | 'day' | 'afternoon' | 'night' | 'dawn';
+  weatherOverride: 'default' | 'sunny' | 'rain' | 'fog';
+  gravityScale: number; // 0.25 .. 2.0
+  speedMultiplier: number; // 0.6 .. 1.6
+  atmospherePreset: 'normal' | 'neon_overdrive' | 'miniature_haze';
+}
+
+export interface NearbyEasterEggInfo {
+  id: EasterEggId;
+  title: string;
+  subtitle: string;
+  actionLabel: string;
+  distance: number;
+  extraText?: string;
+}
+
+export type SuspensionHeightId = 'low' | 'medium' | 'high';
 
 export type VehicleCategory =
   | 'jdm'
@@ -394,7 +519,38 @@ export type VehicleCategory =
   | 'police'
   | 'motorcycle'
   | 'bicycle'
-  | 'skateboard';
+  | 'skateboard'
+  | 'classic_90s'
+  | 'modern_2010s'
+  | 'suv_lifted'
+  | 'monster_truck'
+  | 'garbage_truck'
+  | 'fire_truck'
+  | 'ambulance'
+  | 'moving_truck'
+  | 'heavy_cargo'
+  | 'taxi'
+  | 'bus';
+
+export type PaintFinishId = 'gloss' | 'matte' | 'metallic' | 'satin' | 'pearl' | 'chrome';
+export type SpoilerStyleId = 'none' | 'lip' | 'street' | 'gt_carbon' | 'swan_neck' | 'ducktail';
+export type VinylPatternId =
+  | 'none'
+  | 'racing_stripes'
+  | 'side_slash'
+  | 'two_tone'
+  | 'drift_camo'
+  | 'circuit_num'
+  | 'carbon_hood';
+export type DecalId =
+  | 'none'
+  | 'apex_07'
+  | 'night_division'
+  | 'kuro_spec'
+  | 'drift_club'
+  | 'v8_crest'
+  | 'lm_shield';
+export type WheelFinishId = 'gold' | 'chrome' | 'matte_black' | 'bronze' | 'gunmetal';
 
 export interface Vehicle {
   id: string;
@@ -410,6 +566,16 @@ export interface Vehicle {
   color: string;
   neonColor: string;
   neonEnabled: boolean;
+  paintFinish?: PaintFinishId;
+  spoilerStyle?: SpoilerStyleId;
+  vinylPattern?: VinylPatternId;
+  vinylColor?: string;
+  decalId?: DecalId;
+  decalColor?: string;
+  customTag?: string;
+  wheelFinish?: WheelFinishId;
+  suspensionHeight?: SuspensionHeightId;
+  eraLabel?: string;
   levelEngine: number;
   levelHandling: number;
   levelNitro: number;
@@ -516,8 +682,9 @@ export interface CutsceneScript {
   chapterLabel: string;
   sceneTitle: string;
   anchor: 'spawn' | 'mansion' | 'avenue' | 'bridge';
-  companionRole?: 'luca' | 'miguel' | 'cop' | 'contractor' | 'tourist' | 'pedestrian';
-  extraNpcRole?: 'cop' | 'pedestrian' | 'miguel' | 'tourist';
+  playerRole?: StoryCharacterId | 'player';
+  companionRole?: StoryCharacterId | 'cop' | 'contractor' | 'tourist' | 'pedestrian';
+  extraNpcRole?: StoryCharacterId | 'cop' | 'pedestrian' | 'tourist';
   beats: CutsceneBeat[];
 }
 

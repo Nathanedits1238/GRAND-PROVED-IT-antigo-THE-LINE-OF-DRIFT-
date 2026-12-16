@@ -37,7 +37,11 @@ import {
   InventorySlotState,
   InventorySnapshot,
   NearbyPickupInfo,
-  HandheldVisualKind
+  HandheldVisualKind,
+  StoryCharacterId,
+  EasterEggId,
+  WorldModifierConfig,
+  NearbyEasterEggInfo
 } from '../types/game';
 import {
   ACCESSIBLE_LOCATIONS,
@@ -45,7 +49,9 @@ import {
   DEFAULT_CAREER_BEHAVIOR,
   DEFAULT_CAREER_TRAITS,
   DEFAULT_CHARACTER,
+  DEFAULT_WORLD_MODIFIERS,
   INVENTORY_ITEMS,
+  STORY_CAST_BY_ID,
   createDefaultInventorySlots,
   getDifficultyPreset
 } from '../data/gameData';
@@ -70,6 +76,26 @@ import {
   applyArticulatedSitPose,
   applyArticulatedGestureOverlay
 } from './ragdollPhysics';
+import {
+  VehicleVisualSpec,
+  extractVehicleVisualSpec,
+  createBodyPaintMaterial,
+  createCharacterFabricMaterial,
+  createHoodLiveryTexture,
+  createSideLiveryTexture,
+  createCharacterEmblemTexture,
+  buildCustomSpoilerAssembly,
+  getWheelRimMaterialProps
+} from './vehicleCustomization3D';
+import { buildCompositeVehicleMesh, createBusSignTexture, createTaxiSignTexture } from './vehicleBodyBuilders3D';
+import {
+  buildAlansFamilyCabin,
+  buildCityMaquetteDiorama,
+  buildInfinityBlasterMesh,
+  buildSaveDateMuralMesh,
+  buildTurboSneakersMesh
+} from './easterEggs3D';
+import { WheelFinishId } from '../types/game';
 
 export interface CityBlockRect {
   minX: number;
@@ -238,6 +264,18 @@ export interface GameTelemetry {
   fuelLevel: number;
   inventory: InventorySnapshot;
   nearbyPickup?: NearbyPickupInfo | null;
+  isDrivingPoliceCruiser: boolean;
+  policeDisguiseActive: boolean;
+  policeDisguiseRemainingSec: number;
+  policeDisguiseMaxSec: number;
+  policeSuspicion: number;
+  policeDisguiseBlown: boolean;
+  policeSuspicionReason: string | null;
+  nearbyEasterEgg?: NearbyEasterEggInfo | null;
+  hasTurboSneakers?: boolean;
+  turboSneakersActive?: boolean;
+  activeEasterEggWeapon?: boolean;
+  worldModifiers?: WorldModifierConfig;
 }
 
 export interface ParkedVehicleInstance {
@@ -251,6 +289,11 @@ export interface ParkedVehicleInstance {
   mesh: THREE.Group;
   color?: string;
   isCivilian?: boolean;
+  isPoliceCruiser?: boolean;
+  disguiseRemainingSec?: number;
+  disguiseMaxSec?: number;
+  disguiseBlown?: boolean;
+  suspicion?: number;
 }
 
 export interface ReplaySnapshot {
@@ -268,6 +311,7 @@ export interface ReplaySnapshot {
   isDrifting: boolean;
   isNitroActive: boolean;
   locomotionMode: LocomotionMode;
+  isDrivingPoliceCruiser?: boolean;
   playerHealth: number;
   heatLevel: number;
   driftScore: number;
@@ -442,6 +486,16 @@ export class DriftEngine {
   // Player Root & 5 Locomotion 3D Models
   private playerRoot: THREE.Group;
   private carGroup: THREE.Group;
+  private policePlayerGroup!: THREE.Group;
+  private policePlayerBeaconRed: THREE.Mesh | null = null;
+  private policePlayerBeaconBlue: THREE.Mesh | null = null;
+  private policeWheels: {
+    fl: THREE.Group | null;
+    fr: THREE.Group | null;
+    rl: THREE.Group | null;
+    rr: THREE.Group | null;
+  } = { fl: null, fr: null, rl: null, rr: null };
+  private policePlayerStrobeTimer = 0;
   private motoGroup!: THREE.Group;
   private bikeGroup!: THREE.Group;
   private skateGroup!: THREE.Group;
@@ -504,9 +558,9 @@ export class DriftEngine {
     chassis: THREE.Mesh;
     rearBumper: THREE.Mesh;
     cabin: THREE.Mesh;
-    wing: THREE.Mesh;
-    postL: THREE.Mesh;
-    postR: THREE.Mesh;
+    wing: THREE.Object3D;
+    postL: THREE.Object3D;
+    postR: THREE.Object3D;
     hlL: THREE.Mesh;
     hlR: THREE.Mesh;
     tlL: THREE.Mesh;
@@ -523,9 +577,9 @@ export class DriftEngine {
     chassis: THREE.Mesh;
     rearBumper: THREE.Mesh;
     cabin: THREE.Mesh;
-    wing: THREE.Mesh;
-    postL: THREE.Mesh;
-    postR: THREE.Mesh;
+    wing: THREE.Object3D;
+    postL: THREE.Object3D;
+    postR: THREE.Object3D;
     hlL: THREE.Mesh;
     hlR: THREE.Mesh;
     tlL: THREE.Mesh;
@@ -611,6 +665,14 @@ export class DriftEngine {
     patrolSign: 1 | -1;
   }[] = [];
   private sharedCopBeaconLight: THREE.PointLight | null = null;
+  private isDrivingPoliceCruiser = false;
+  private policeDisguiseActive = false;
+  private policeDisguiseRemainingSec = 0;
+  private policeDisguiseMaxSec = 32;
+  private policeSuspicion = 0;
+  private policeDisguiseBlown = false;
+  private policeSuspicionReason: string | null = null;
+  private policeSuspicionClearTimer = 0;
 
   // Pedestrian NPCs (sidewalks, street corners & crosswalks with articulated rigs, ragdoll physics, 3D faces, body types, varied heights & memory)
   private pedestrianNpcs: {
@@ -667,6 +729,7 @@ export class DriftEngine {
     x: number;
     z: number;
     heading: number;
+    targetHeading: number;
     speed: number;
     baseSpeed: number;
     axis: 'ns' | 'ew';
@@ -675,7 +738,21 @@ export class DriftEngine {
     maxBound: number;
     dir: 1 | -1;
     yieldTimer: number;
+    pushVelX: number;
+    pushVelZ: number;
+    angularVel: number;
+    impactTilt: number;
+    honkTimer: number;
   }[] = [];
+
+  // Mountain Tramway (Bonde da Serra) to climb mountain heights
+  private mountainTramGroup!: THREE.Group;
+  private mountainTramProgress = 0.05;
+  private mountainTramDirection: 1 | -1 = 1;
+  private mountainTramDwellTimer = 0.0;
+  private isRidingMountainTram = false;
+  private mountainTramBasePos = new THREE.Vector3(-180, 5.2, 460);
+  private mountainTramSummitPos = new THREE.Vector3(-420, 78.5, 760);
 
   // Breadcrumb trail of player positions so police follow around corners behind the player
   private playerTrail: Array<{ x: number; z: number }> = [];
@@ -797,10 +874,12 @@ export class DriftEngine {
 
   // Vehicle crash / tip-over & airborne ragdoll physics
   private droppedCarGroup!: THREE.Group;
+  private droppedPoliceCarGroup!: THREE.Group;
   private droppedMotoGroup!: THREE.Group;
   private droppedBikeGroup!: THREE.Group;
   private droppedSkateGroup!: THREE.Group;
   private fallenFromMode: LocomotionMode = 'car';
+  private fallenFromPoliceCruiser = false;
   private fallenVehicleColor = '#dc2626';
   private fallenVehicleNeon = '#ef4444';
   private fallenFromLeanTip = false;
@@ -824,6 +903,7 @@ export class DriftEngine {
 
   // Heat & Pursuit State (Infinite mode: police patrol until triggered, escape resets wave)
   private heatLevel = 2;
+  private disablePolice = false;
   private isPolicePursuing = false;
   private escapeProgress = 0;
   private copsDestroyedCount = 0;
@@ -911,6 +991,7 @@ export class DriftEngine {
     ringMesh: THREE.Mesh;
     collected: boolean;
     respawnAt: number;
+    hideGlow?: boolean;
   }[] = [];
   private activeTracerBullets: {
     mesh: THREE.Mesh;
@@ -918,7 +999,50 @@ export class DriftEngine {
     vy: number;
     vz: number;
     life: number;
+    damage?: number;
+    isInfinite?: boolean;
   }[] = [];
+  private saveStartedAt = new Date().toISOString();
+  private playerNickname = 'Piloto';
+  private worldModifiers: WorldModifierConfig = { ...DEFAULT_WORLD_MODIFIERS };
+  private hasTurboSneakers = false;
+  private turboSneakersActive = false;
+  private playerShoeMat: THREE.MeshStandardMaterial | null = null;
+  private playerSoleMat: THREE.MeshStandardMaterial | null = null;
+  private defaultShoeColorHex = '#111827';
+  private defaultSoleColorHex = '#e2e8f0';
+  private cityTowerWalls: {
+    cx: number;
+    cz: number;
+    bW: number;
+    bD: number;
+    groundY: number;
+    actualTop: number;
+  }[] = [];
+  private easterEggInteractables: {
+    id: EasterEggId;
+    title: string;
+    subtitle: string;
+    actionLabel: string;
+    x: number;
+    z: number;
+    radius: number;
+    extraText?: string;
+  }[] = [];
+  private nearbyEasterEgg: NearbyEasterEggInfo | null = null;
+  private onEasterEggDiscoveredCallback?: (eggId: EasterEggId, extraText?: string) => void;
+  private onEasterEggInteractCallback?: (eggId: EasterEggId, extraText?: string) => void;
+  private trashSneakersAnimState: {
+    mesh: THREE.Group;
+    emissiveMat: THREE.MeshStandardMaterial;
+    light: THREE.PointLight | null;
+    glowOrb: THREE.Mesh;
+    pickupId: string;
+  } | null = null;
+  private maquetteAnimState: {
+    holoRimMat: THREE.MeshStandardMaterial;
+    cityCluster: THREE.Group;
+  } | null = null;
   private phoneBattery = 100;
   private fuelLevel = 100;
   private inventorySlots: InventorySlotState[] = createDefaultInventorySlots();
@@ -999,6 +1123,8 @@ export class DriftEngine {
   private cameraMode: CameraMode = 'chase';
   private targetCamLook = new THREE.Vector3();
   private isPaused = false;
+  private currentEngineRpm = 900;
+  private currentEngineGear = 1;
 
   // Input states
   public inputThrottle = 0;
@@ -1007,7 +1133,8 @@ export class DriftEngine {
   public inputHandbrake = false;
   public inputNitro = false;
   private gyroEnabled = false;
-  private gyroSensitivity = 1.2;
+  private gyroSensitivity = 1.0;
+  private steeringDeadzone = 0.1;
 
   // Gamepad & Hardware Input Tracking
   public isGamepadConnected = false;
@@ -1120,11 +1247,14 @@ export class DriftEngine {
       locomotionMode?: LocomotionMode;
       initialHeat?: number;
       gyroEnabled?: boolean;
+      gyroSensitivity?: number;
+      steeringDeadzone?: number;
       graphicsQuality?: 'low' | 'medium' | 'high' | 'ultra';
       difficulty?: DifficultyLevel;
       language?: GameLanguage;
       character?: CharacterProfileConfig;
       allowDerailment?: boolean;
+      disablePolice?: boolean;
       careerTraits?: CareerTraits;
       careerBehavior?: CareerBehaviorStats;
       onTelemetry?: (data: GameTelemetry) => void;
@@ -1139,6 +1269,10 @@ export class DriftEngine {
       onCutsceneComplete?: (script: CutsceneScript) => void;
       worldTime?: 'day' | 'afternoon' | 'night' | 'dawn' | 'dynamic';
       worldWeather?: 'sunny' | 'rain' | 'fog' | 'dynamic';
+      saveStartedAt?: string;
+      playerNickname?: string;
+      onEasterEggDiscovered?: (eggId: EasterEggId, extraText?: string) => void;
+      onEasterEggInteract?: (eggId: EasterEggId, extraText?: string) => void;
     } = {}
   ) {
     this.container = container;
@@ -1146,8 +1280,11 @@ export class DriftEngine {
     this.mapId = options.mapId ?? 'the_jounnte';
     this.locomotionMode = 'on_foot';
     this.activeBlocks = [];
-    this.heatLevel = options.initialHeat ?? 2;
+    this.disablePolice = Boolean(options.disablePolice);
+    this.heatLevel = this.disablePolice ? 0 : (options.initialHeat ?? 2);
     this.gyroEnabled = options.gyroEnabled ?? false;
+    this.setGyroSensitivity(options.gyroSensitivity ?? 1.0);
+    this.setSteeringDeadzone(options.steeringDeadzone ?? 0.1);
     this.difficultyConfig = getDifficultyPreset(options.difficulty);
     this.language = options.language ?? 'pt';
     this.armorLevel = carConfig.levelArmor ?? 1;
@@ -1157,6 +1294,10 @@ export class DriftEngine {
     this.careerBehavior = { ...DEFAULT_CAREER_BEHAVIOR, ...(options.careerBehavior ?? {}) };
     this.worldTime = options.worldTime ?? 'day';
     this.worldWeather = options.worldWeather ?? 'sunny';
+    this.saveStartedAt = options.saveStartedAt || new Date().toISOString();
+    this.playerNickname = options.playerNickname || 'Piloto';
+    this.defaultShoeColorHex = this.characterConfig.shoeColor || '#111827';
+    this.defaultSoleColorHex = this.characterConfig.shoeAccentColor || '#e2e8f0';
     this.onTelemetryCallback = options.onTelemetry;
     this.onEscapeCallback = options.onEscape;
     this.onBustedCallback = options.onBusted;
@@ -1167,6 +1308,8 @@ export class DriftEngine {
     this.onRaceTargetReachedCallback = options.onRaceTargetReached;
     this.onCareerTraitsUpdateCallback = options.onCareerTraitsUpdate;
     this.onCutsceneCompleteCallback = options.onCutsceneComplete;
+    this.onEasterEggDiscoveredCallback = options.onEasterEggDiscovered;
+    this.onEasterEggInteractCallback = options.onEasterEggInteract;
 
     const deviceCap = detectDeviceGraphicsCapability();
     const requestedQuality = options.graphicsQuality ?? 'high';
@@ -1349,12 +1492,18 @@ export class DriftEngine {
     this.playerRoot.position.set(this.posX, this.posY, this.posZ);
     this.carGroup = this.buildSportsCar(carConfig.color, carConfig.neonColor, carConfig.neonEnabled);
     this.carGroup.position.y = 0.04;
+    const playerCop = this.buildPoliceCar();
+    this.policePlayerGroup = playerCop.copGroup;
+    this.policePlayerGroup.visible = false;
+    this.policePlayerBeaconRed = playerCop.beaconRed;
+    this.policePlayerBeaconBlue = playerCop.beaconBlue;
+    this.policeWheels = playerCop.wheels;
     this.motoGroup = this.buildMotorcycle(carConfig.color, carConfig.neonColor);
     this.bikeGroup = this.buildBicycle(carConfig.color);
     this.skateGroup = this.buildSkateboard(carConfig.neonColor);
     this.footGroup = this.buildOnFootCharacter(carConfig.color);
 
-    this.playerRoot.add(this.carGroup, this.motoGroup, this.bikeGroup, this.skateGroup, this.footGroup);
+    this.playerRoot.add(this.carGroup, this.policePlayerGroup, this.motoGroup, this.bikeGroup, this.skateGroup, this.footGroup);
     if (this.graphicsQuality === 'ultra') {
       this.playerRoot.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
@@ -1365,6 +1514,7 @@ export class DriftEngine {
     this.scene.add(this.playerRoot);
     this.buildDroppedRooflessProps(carConfig.color, carConfig.neonColor);
     this.spawnMansionVehicles();
+    this.spawnWorldPoliceCruisers();
     this.setLocomotionMode(this.locomotionMode);
 
     // Seed initial breadcrumb trail behind player
@@ -2323,6 +2473,93 @@ export class DriftEngine {
       ridge.receiveShadow = true;
     }
     this.scene.add(ridge);
+
+    // Register impenetrable mountain hitboxes across steep relief ridges
+    if (steep && peakHeight >= 24) {
+      const stepX = Math.max(38, Math.min(68, w / Math.ceil(w / 52)));
+      const stepZ = Math.max(38, Math.min(68, d / Math.ceil(d / 52)));
+      const countX = Math.max(1, Math.round(w / stepX));
+      const countZ = Math.max(1, Math.round(d / stepZ));
+      const startX = cx - (w / 2) + stepX / 2;
+      const startZ = cz - (d / 2) + stepZ / 2;
+
+      for (let ix = 0; ix < countX; ix++) {
+        for (let iz = 0; iz < countZ; iz++) {
+          const bx = startX + ix * stepX;
+          const bz = startZ + iz * stepZ;
+          const nx = (bx - cx) / (w / 2);
+          const nz = (bz - cz) / (d / 2);
+          const distSq = nx * nx + nz * nz;
+          // Only add colliders inside the steep inner slope and peak area
+          if (distSq > 0.82) continue;
+
+          // Never block road channels, bridges or tram stations
+          if (this.isRoadOrTunnelCorridor(bx, bz)) continue;
+
+          this.addBoxCollider({
+            minX: bx - stepX * 0.46,
+            maxX: bx + stepX * 0.46,
+            minZ: bz - stepZ * 0.46,
+            maxZ: bz + stepZ * 0.46,
+            biome,
+            topY: Math.max(16, peakHeight * 0.85)
+          });
+        }
+      }
+    }
+  }
+
+  private isRoadOrTunnelCorridor(x: number, z: number, clearance = 18): boolean {
+    // Interconnecting bridges
+    if (z >= 850 && z <= 910 && x >= 340 && x <= 780) return true;
+    if (z >= -1310 && z <= -1250 && x >= -1140 && x <= -660) return true;
+    if (x >= 1170 && x <= 1230 && z >= -1520 && z <= 360) return true;
+    if (z >= -1530 && z <= -1470 && x >= -1140 && x <= 1200) return true;
+
+    // The Jounnte main avenues
+    if (x >= 680 && x <= 1720) {
+      const nsAves = [880, 1040, 1200, 1360, 1520, 1680];
+      for (const rx of nsAves) {
+        if (Math.abs(x - rx) < clearance && z >= 360 && z <= 1700) return true;
+      }
+      const ewAves = [380, 560, 720, 880, 1000, 1160, 1320, 1480, 1640];
+      for (const rz of ewAves) {
+        if (Math.abs(z - rz) < clearance && x >= 680 && x <= 1740) return true;
+      }
+    }
+
+    // The Chamed main avenues & mountain pass
+    if (x >= -600 && x <= 400) {
+      const chamedNs = [-360, -320, -140, 40, 200, 360];
+      for (const rx of chamedNs) {
+        if (Math.abs(x - rx) < clearance && z >= -1450 && z <= 1120) return true;
+      }
+      const chamedEw = [-1280, -880, -680, -80, 320, 520, 880, 900];
+      for (const rz of chamedEw) {
+        if (Math.abs(z - rz) < clearance) return true;
+      }
+    }
+
+    // The Laymed main avenues
+    if (x >= -1760 && x <= -1040) {
+      const laymedNs = [-1680, -1500, -1320, -1140];
+      for (const rx of laymedNs) {
+        if (Math.abs(x - rx) < clearance && z >= -1750 && z <= -650) return true;
+      }
+      const laymedEw = [-1500, -1280, -1100, -900, -700];
+      for (const rz of laymedEw) {
+        if (Math.abs(z - rz) < clearance && x >= -1760 && x <= -1040) return true;
+      }
+    }
+
+    // Mountain Tramway base and summit clearance zones
+    if (Math.hypot(x - (-180), z - 460) < 32) return true;
+    if (Math.hypot(x - (-420), z - 760) < 40) return true;
+
+    // Mansao L&M estate pad clearance
+    if (x >= 220 && x <= 350 && z >= 320 && z <= 490) return true;
+
+    return false;
   }
 
   private gridCellKey(cx: number, cz: number): string {
@@ -2573,6 +2810,403 @@ export class DriftEngine {
     this.sidewalkBlocks.push({ minX, maxX, minZ, maxZ, biome, heightOffset });
   }
 
+  private buildScenicMountainTunnel(
+    x: number,
+    z: number,
+    length: number,
+    heading: number,
+    tunnelName: string,
+    biome: 'forest' | 'desert'
+  ) {
+    const group = new THREE.Group();
+    group.position.set(x, this.getTerrainHeight(x, z), z);
+    group.rotation.y = heading;
+
+    const stoneColor = biome === 'forest' ? 0x475569 : 0x78350f;
+    const stoneMat = new THREE.MeshStandardMaterial({ color: stoneColor, roughness: 0.9, metalness: 0.1 });
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8, metalness: 0.2 });
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: 1.5 });
+
+    const roadWidth = 26;
+    const tunnelHeight = 10;
+    const halfLen = length / 2;
+
+    const archGeo = new THREE.CylinderGeometry(
+      roadWidth / 2 + 1.2,
+      roadWidth / 2 + 1.2,
+      length,
+      16,
+      1,
+      true,
+      0,
+      Math.PI
+    );
+    archGeo.rotateZ(Math.PI / 2);
+    archGeo.rotateY(Math.PI / 2);
+    const archMesh = new THREE.Mesh(archGeo, concreteMat);
+    archMesh.position.y = 1.0;
+    group.add(archMesh);
+
+    [-halfLen, halfLen].forEach((pz, pIdx) => {
+      const portalGrp = new THREE.Group();
+      portalGrp.position.set(0, 0, pz);
+
+      const leftCol = new THREE.Mesh(new THREE.BoxGeometry(4.5, tunnelHeight + 2, 4), stoneMat);
+      leftCol.position.set(-roadWidth / 2 - 2.2, (tunnelHeight + 2) / 2, 0);
+
+      const rightCol = new THREE.Mesh(new THREE.BoxGeometry(4.5, tunnelHeight + 2, 4), stoneMat);
+      rightCol.position.set(roadWidth / 2 + 2.2, (tunnelHeight + 2) / 2, 0);
+
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(roadWidth + 8.9, 3.2, 4.4), stoneMat);
+      lintel.position.set(0, tunnelHeight + 2.5, 0);
+
+      const signTex = createBusSignTexture('TÚNEL', tunnelName, 4);
+      this.createdTextures.push(signTex);
+      const signMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(16, 2.0),
+        new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.3 })
+      );
+      signMesh.position.set(0, tunnelHeight + 2.5, pIdx === 0 ? -2.25 : 2.25);
+      if (pIdx === 1) signMesh.rotation.y = Math.PI;
+
+      const beaconL = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 8), lampMat);
+      beaconL.position.set(-roadWidth / 2 - 1.5, tunnelHeight + 4.2, 0);
+      const beaconR = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 8), lampMat);
+      beaconR.position.set(roadWidth / 2 + 1.5, tunnelHeight + 4.2, 0);
+
+      portalGrp.add(leftCol, rightCol, lintel, signMesh, beaconL, beaconR);
+      group.add(portalGrp);
+    });
+
+    const lampSpacing = 12;
+    const lampCount = Math.floor(length / lampSpacing);
+    for (let l = 1; l <= lampCount; l++) {
+      const lz = -halfLen + l * lampSpacing;
+      const fixture = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.25, 0.6), lampMat);
+      fixture.position.set(0, tunnelHeight - 0.4, lz);
+      group.add(fixture);
+    }
+
+    this.scene.add(group);
+
+    const cosH = Math.cos(heading);
+    const sinH = Math.sin(heading);
+    const wallDist = roadWidth / 2 + 2.0;
+
+    for (const side of [-1, 1]) {
+      const wx = x + side * wallDist * cosH;
+      const wz = z - side * wallDist * sinH;
+      this.addBoxCollider({
+        minX: wx - Math.abs(sinH) * halfLen - 2.5,
+        maxX: wx + Math.abs(sinH) * halfLen + 2.5,
+        minZ: wz - Math.abs(cosH) * halfLen - 2.5,
+        maxZ: wz + Math.abs(cosH) * halfLen + 2.5,
+        biome,
+        topY: tunnelHeight + 4
+      });
+    }
+  }
+
+  private buildMountainTramwaySystem() {
+    const baseP = this.mountainTramBasePos;
+    const sumP = this.mountainTramSummitPos;
+
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.85, roughness: 0.25 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.8, roughness: 0.3 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.45, roughness: 0.1 });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+
+    // 1. Estação Bonde da Serra - Base (at -180, 460)
+    const baseStation = new THREE.Group();
+    baseStation.position.set(baseP.x, baseP.y, baseP.z);
+
+    const baseDeck = new THREE.Mesh(new THREE.BoxGeometry(16, 0.8, 12), woodMat);
+    baseDeck.position.set(0, -0.4, 0);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(17, 0.4, 13), stoneMat);
+    canopy.position.set(0, 4.8, 0);
+    for (const cx of [-7, 7]) {
+      for (const cz of [-5, 5]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 5.0, 0.6), woodMat);
+        pillar.position.set(cx, 2.3, cz);
+        baseStation.add(pillar);
+      }
+    }
+    const signTex = createBusSignTexture('ESTAÇÃO BASE', 'BONDE DA SERRA', 4);
+    this.createdTextures.push(signTex);
+    const signBoard = new THREE.Mesh(
+      new THREE.PlaneGeometry(10, 1.8),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.3 })
+    );
+    signBoard.position.set(0, 4.2, 6.02);
+    const benchA = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.5, 0.8), woodMat);
+    benchA.position.set(-5, 0.25, 3);
+    const benchB = benchA.clone();
+    benchB.position.set(5, 0.25, 3);
+
+    baseStation.add(baseDeck, canopy, signBoard, benchA, benchB);
+    this.scene.add(baseStation);
+
+    this.addBoxCollider({
+      minX: baseP.x - 8.5,
+      maxX: baseP.x + 8.5,
+      minZ: baseP.z - 6.5,
+      maxZ: baseP.z + 6.5,
+      biome: 'forest',
+      topY: baseP.y + 5.5
+    });
+
+    // 2. Estação Mirante da Serra - Topo (Summit Overlook at -420, 760, Y: 78.5)
+    const summitStation = new THREE.Group();
+    summitStation.position.set(sumP.x, sumP.y, sumP.z);
+
+    const summitDeck = new THREE.Mesh(new THREE.CylinderGeometry(15, 16, 1.2, 16), stoneMat);
+    summitDeck.position.set(0, -0.6, 0);
+    const railing = new THREE.Mesh(
+      new THREE.TorusGeometry(14.8, 0.12, 6, 24),
+      brassMat
+    );
+    railing.rotation.x = Math.PI / 2;
+    railing.position.set(0, 1.1, 0);
+
+    const summitSignTex = createBusSignTexture('MIRANTE DA SERRA', 'ELEVAÇÃO 82M', 4);
+    this.createdTextures.push(summitSignTex);
+    const sumSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(8, 1.6),
+      new THREE.MeshStandardMaterial({ map: summitSignTex, roughness: 0.3 })
+    );
+    sumSign.position.set(0, 2.4, -10);
+
+    [-8, 0, 8].forEach((tx) => {
+      const teleBase = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.3, 8), brassMat);
+      teleBase.position.set(tx, 0.65, 12);
+      const teleScope = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.9, 8), brassMat);
+      teleScope.position.set(tx, 1.35, 12);
+      teleScope.rotation.x = -Math.PI * 0.42;
+      summitStation.add(teleBase, teleScope);
+    });
+
+    summitStation.add(summitDeck, railing, sumSign);
+    this.scene.add(summitStation);
+
+    this.addBoxCollider({
+      minX: sumP.x - 15,
+      maxX: sumP.x + 15,
+      minZ: sumP.z - 15,
+      maxZ: sumP.z + 15,
+      biome: 'forest',
+      topY: sumP.y + 4.5
+    });
+
+    // 3. Steel Lattice Pylons along the mountain cableway
+    const pylonSteps = [0.25, 0.52, 0.78];
+    pylonSteps.forEach((t) => {
+      const px = baseP.x + (sumP.x - baseP.x) * t;
+      const pz = baseP.z + (sumP.z - baseP.z) * t;
+      const cableY = baseP.y + (sumP.y - baseP.y) * t + 8.5;
+      const groundY = this.getTerrainHeight(px, pz);
+      const pylonH = Math.max(14, cableY - groundY + 2.0);
+
+      const pylonGrp = new THREE.Group();
+      pylonGrp.position.set(px, groundY, pz);
+
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.8, pylonH, 6), steelMat);
+      tower.position.set(0, pylonH / 2, 0);
+
+      const crossarm = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.5, 0.6), steelMat);
+      crossarm.position.set(0, pylonH - 0.5, 0);
+
+      [-2.6, 2.6].forEach((wx) => {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.22, 12), brassMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(wx, pylonH - 0.7, 0);
+        pylonGrp.add(wheel);
+      });
+
+      pylonGrp.add(tower, crossarm);
+      this.scene.add(pylonGrp);
+
+      this.addBoxCollider({
+        minX: px - 2.0,
+        maxX: px + 2.0,
+        minZ: pz - 2.0,
+        maxZ: pz + 2.0,
+        biome: 'forest',
+        topY: groundY + pylonH
+      });
+    });
+
+    // 4. Heavy Steel Track Cables spanning from Base to Summit
+    const cableDist = baseP.distanceTo(sumP);
+    const cableGeo = new THREE.CylinderGeometry(0.08, 0.08, cableDist, 8);
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.95, roughness: 0.15 });
+
+    const cableA = new THREE.Mesh(cableGeo, cableMat);
+    const cableB = new THREE.Mesh(cableGeo, cableMat);
+
+    const midPoint = new THREE.Vector3().addVectors(baseP, sumP).multiplyScalar(0.5);
+    midPoint.y += 8.2;
+
+    cableA.position.set(midPoint.x - 2.2, midPoint.y, midPoint.z);
+    cableB.position.set(midPoint.x + 2.2, midPoint.y, midPoint.z);
+
+    const dir = new THREE.Vector3().subVectors(sumP, baseP).normalize();
+    const up = new THREE.Vector3(0, 1, 0);
+    const quat = new THREE.Quaternion().setFromUnitVectors(up, dir);
+    cableA.quaternion.copy(quat);
+    cableB.quaternion.copy(quat);
+
+    this.scene.add(cableA, cableB);
+
+    // 5. The Animated Mountain Tramway Car ("Bonde da Serra")
+    this.mountainTramGroup = new THREE.Group();
+    const tramBodyMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.35, metalness: 0.4 });
+    const tramRoofMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.4, metalness: 0.2 });
+
+    const tramCabin = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 5.2), tramBodyMat);
+    tramCabin.position.set(0, 1.2, 0);
+
+    const tramWindows = new THREE.Mesh(new THREE.BoxGeometry(3.24, 1.2, 4.6), glassMat);
+    tramWindows.position.set(0, 1.55, 0);
+
+    const tramRoof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 5.4), tramRoofMat);
+    tramRoof.position.set(0, 2.5, 0);
+
+    const hangerArm = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.2, 0.4), steelMat);
+    hangerArm.position.set(0, 4.0, 0);
+
+    const rollerWheelA = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.24, 10), brassMat);
+    rollerWheelA.rotation.z = Math.PI / 2;
+    rollerWheelA.position.set(0, 5.6, -0.6);
+
+    const rollerWheelB = rollerWheelA.clone();
+    rollerWheelB.position.set(0, 5.6, 0.6);
+
+    const tramPlateTex = createBusSignTexture('BONDE', 'DA SERRA', 4);
+    this.createdTextures.push(tramPlateTex);
+    const tramPlate = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 0.55),
+      new THREE.MeshStandardMaterial({ map: tramPlateTex, roughness: 0.3 })
+    );
+    tramPlate.position.set(1.63, 0.8, 0);
+    tramPlate.rotation.y = Math.PI / 2;
+    const tramPlateL = tramPlate.clone();
+    tramPlateL.position.x = -1.63;
+    tramPlateL.rotation.y = -Math.PI / 2;
+
+    this.mountainTramGroup.add(
+      tramCabin,
+      tramWindows,
+      tramRoof,
+      hangerArm,
+      rollerWheelA,
+      rollerWheelB,
+      tramPlate,
+      tramPlateL
+    );
+
+    const addSeatedFigure = (px: number, py: number, pz: number, shirtHex: number, isConductor = false) => {
+      const fig = new THREE.Group();
+      fig.position.set(px, py, pz);
+      const torso = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 0.45, 0.25),
+        new THREE.MeshStandardMaterial({ color: shirtHex })
+      );
+      torso.position.set(0, 0.22, 0);
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 8, 8),
+        new THREE.MeshStandardMaterial({ color: 0xd99b72 })
+      );
+      head.position.set(0, 0.52, 0);
+      fig.add(torso, head);
+      if (isConductor) {
+        const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.6, 6), brassMat);
+        lever.position.set(0, 0.35, 0.32);
+        lever.rotation.x = -0.3;
+        fig.add(lever);
+      }
+      this.mountainTramGroup.add(fig);
+    };
+
+    addSeatedFigure(0, 0.6, 2.0, 0x1e3a5f, true);
+    addSeatedFigure(-0.8, 0.6, -0.8, 0xd97706, false);
+    addSeatedFigure(0.8, 0.6, 0.4, 0x059669, false);
+
+    this.scene.add(this.mountainTramGroup);
+  }
+
+  private updateMountainTram(delta: number) {
+    if (!this.mountainTramGroup) return;
+
+    if (this.mountainTramDwellTimer > 0) {
+      this.mountainTramDwellTimer = Math.max(0, this.mountainTramDwellTimer - delta);
+      return;
+    }
+
+    const travelSpeed = 0.031;
+    this.mountainTramProgress += this.mountainTramDirection * travelSpeed * delta;
+
+    if (this.mountainTramProgress >= 1.0) {
+      this.mountainTramProgress = 1.0;
+      this.mountainTramDirection = -1;
+      this.mountainTramDwellTimer = 8.0;
+    } else if (this.mountainTramProgress <= 0.0) {
+      this.mountainTramProgress = 0.0;
+      this.mountainTramDirection = 1;
+      this.mountainTramDwellTimer = 8.0;
+    }
+
+    const baseP = this.mountainTramBasePos;
+    const sumP = this.mountainTramSummitPos;
+    const t = this.mountainTramProgress;
+
+    const curX = baseP.x + (sumP.x - baseP.x) * t;
+    const curZ = baseP.z + (sumP.z - baseP.z) * t;
+    const cableSag = Math.sin(t * Math.PI) * 4.2;
+    const curY = baseP.y + (sumP.y - baseP.y) * t + 8.2 - cableSag - 4.8;
+
+    this.mountainTramGroup.position.set(curX, curY, curZ);
+
+    const yaw = Math.atan2(sumP.x - baseP.x, sumP.z - baseP.z);
+    this.mountainTramGroup.rotation.y = yaw;
+    this.mountainTramGroup.rotation.x = Math.sin(this.animClockSec * 0.8) * 0.015;
+
+    if (this.isRidingMountainTram) {
+      this.posX = curX;
+      this.posZ = curZ;
+      this.posY = curY + 1.2;
+      this.speed = (this.mountainTramDirection * travelSpeed * 391) * 3.6;
+    }
+  }
+
+  public canBoardMountainTram(): boolean {
+    if (this.locomotionMode !== 'on_foot' || this.isFallen) return false;
+    const tramPos = this.mountainTramGroup ? this.mountainTramGroup.position : this.mountainTramBasePos;
+    const distToTram = Math.hypot(this.posX - tramPos.x, this.posZ - tramPos.z);
+    const distToBase = Math.hypot(this.posX - this.mountainTramBasePos.x, this.posZ - this.mountainTramBasePos.z);
+    const distToSummit = Math.hypot(this.posX - this.mountainTramSummitPos.x, this.posZ - this.mountainTramSummitPos.z);
+    return distToTram < 9.0 || distToBase < 9.0 || distToSummit < 12.0;
+  }
+
+  public enterMountainTram() {
+    this.isRidingMountainTram = true;
+    audioEngine.playDoorSound();
+  }
+
+  public exitMountainTram() {
+    this.isRidingMountainTram = false;
+    audioEngine.playDoorSound();
+    if (this.mountainTramProgress > 0.5) {
+      this.posX = this.mountainTramSummitPos.x + 4.0;
+      this.posZ = this.mountainTramSummitPos.z + 4.0;
+      this.posY = this.mountainTramSummitPos.y + 0.6;
+    } else {
+      this.posX = this.mountainTramBasePos.x + 4.0;
+      this.posZ = this.mountainTramBasePos.z + 4.0;
+      this.posY = this.mountainTramBasePos.y + 0.6;
+    }
+  }
+
   private buildWorldForMap() {
     this.sidewalkBlocks = [];
     this.elevatedPlatforms = [];
@@ -2813,8 +3447,17 @@ export class DriftEngine {
     addRoad(-1410, -900, 700, 28, 0.035);
     addRoad(-1410, -1100, 700, 28, 0.035);
     addRoad(-1410, -1280, 700, 34, 0.035);
-    addRoad(-1410, -1500, 700, 34, 0.035);
     addRoad(-1410, -1660, 700, 28, 0.035);
+
+    // Mountain road spur up toward Mountain Tram Base Station
+    addRoad(-160, 460, 60, 24, 0.035);
+
+    // Mountain Tunnels cutting through the ridges with illuminated vaults and stone arch portals
+    this.buildScenicMountainTunnel(-360, 880, 56, Math.PI / 2, 'SERRA DOS PINHAIS', 'forest');
+    this.buildScenicMountainTunnel(-940, -1280, 52, Math.PI / 2, 'CÂNYON DO DESERTO', 'desert');
+
+    // Mountain Tramway (Bonde da Serra)
+    this.buildMountainTramwaySystem();
 
     // 4. Road Dashed Markings (batched into 3 InstancedMeshes instead of ~1,500 separate draw calls)
     const dashMat = new THREE.MeshBasicMaterial({ color: 0xb89b52 });
@@ -3150,6 +3793,84 @@ export class DriftEngine {
             biome: 'forest',
             topY: bTop
           });
+        } else if (block.minX === -115 && block.minZ === 145) {
+          // Easter Egg #5: Alan's Family Cabin hidden deep inside dense pine woods of The Chamed
+          this.addScenicReliefRidge(cx, cz, w * 0.95, d * 0.95, 5.2, 'forest');
+          const cabinX = -52;
+          const cabinZ = 224;
+          const cabinY = this.getTerrainHeight(cabinX, cabinZ) + 0.55;
+          const { group: cabinGroup, signTexture } = buildAlansFamilyCabin(
+            this.getAnisotropyLimit(),
+            this.graphicsQuality !== 'low'
+          );
+          cabinGroup.position.set(cabinX, cabinY, cabinZ);
+          this.scene.add(cabinGroup);
+          this.createdTextures.push(signTexture);
+          this.cullableDecorProps.push({ obj: cabinGroup, x: cabinX, z: cabinZ });
+          // Colliders for cabin body & porch foundation
+          this.addBoxCollider({
+            minX: cabinX - 5.9,
+            maxX: cabinX + 5.9,
+            minZ: cabinZ - 4.3,
+            maxZ: cabinZ + 4.6,
+            biome: 'forest',
+            minY: cabinY - 1,
+            topY: cabinY + 6.5
+          });
+          this.addBoxCollider({
+            minX: cabinX - 6.3,
+            maxX: cabinX + 6.3,
+            minZ: cabinZ - 7.8,
+            maxZ: cabinZ - 4.3,
+            biome: 'forest',
+            minY: cabinY - 1,
+            topY: cabinY + 1.0,
+            walkableTop: true
+          });
+          this.easterEggInteractables.push({
+            id: 'alan_family_house',
+            title: 'Casa da Família de Alan',
+            subtitle: 'Escondida na floresta densa de The Chamed',
+            actionLabel: 'Ler Placa & Lembranças [E]',
+            x: cabinX,
+            z: cabinZ - 9.4,
+            radius: 6.5,
+            extraText: 'Um antigo chalé de madeira onde Alan cresceu antes das corridas clandestinas.'
+          });
+
+          // Dense perimeter ring of 16 tall pine trees concealing the cabin from the avenues
+          for (let pt = 0; pt < 16; pt++) {
+            const ang = (pt / 16) * Math.PI * 2;
+            const ringR = 23 + (pt % 3) * 10.5;
+            const ptx = cabinX + Math.cos(ang) * ringR;
+            const ptz = cabinZ + Math.sin(ang) * ringR;
+            const pty = this.getTerrainHeight(ptx, ptz) + 1.0;
+            const pScale = 1.08 + (pt % 3) * 0.24;
+            const pineGrp = new THREE.Group();
+            const trunk = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.5 * pScale, 0.85 * pScale, 5.6 * pScale, 7),
+              trunkMat
+            );
+            trunk.position.y = 2.8 * pScale;
+            const cone1 = new THREE.Mesh(
+              new THREE.ConeGeometry(4.4 * pScale, 9.4 * pScale, 8),
+              pt % 2 === 0 ? pineMat : foliageMat
+            );
+            cone1.position.y = 7.8 * pScale;
+            const cone2 = new THREE.Mesh(new THREE.ConeGeometry(3.1 * pScale, 7.2 * pScale, 8), pineMat);
+            cone2.position.y = 12.2 * pScale;
+            pineGrp.add(trunk, cone1, cone2);
+            pineGrp.position.set(ptx, pty, ptz);
+            this.scene.add(pineGrp);
+            this.cullableDecorProps.push({ obj: pineGrp, x: ptx, z: ptz });
+            this.addCylinderCollider({
+              x: ptx,
+              z: ptz,
+              radius: 0.78 * pScale,
+              minY: pty - 0.5,
+              topY: pty + 15.0 * pScale
+            });
+          }
         } else {
           // Natural grassy hillock mound inside each forest grove block + tight per-tree/boulder colliders (open to drive between trees!)
           this.addScenicReliefRidge(cx, cz, w * 0.95, d * 0.95, 5.5 + (idx % 4) * 2.2, 'forest');
@@ -3314,6 +4035,16 @@ export class DriftEngine {
           isAlleyQuarter: block.isAlleyQuarter,
           topY: bTop
         });
+        if (cx >= 860 && cz >= 340) {
+          this.cityTowerWalls.push({
+            cx,
+            cz,
+            bW,
+            bD,
+            groundY: maxH + this.SIDEWALK_HEIGHT,
+            actualTop: bTop
+          });
+        }
 
         const neonColors = [0x64748b, 0x9c824c, 0x7f3a3a, 0x52525b, 0x4b5e54];
         const signY = Math.min(maxH + 9.5, bTop - 1.6);
@@ -4700,6 +5431,10 @@ export class DriftEngine {
       const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.04), gripMat);
       pocket.position.set(0, -0.06, 0.1);
       g.add(pack, pocket);
+    } else if (visual === 'infinity_blaster') {
+      return buildInfinityBlasterMesh();
+    } else if (visual === 'turbo_sneakers') {
+      return buildTurboSneakersMesh(false).group;
     } else {
       // ammo_box / silencer / scope
       const c = visual === 'ammo_box' ? 0x4d7c0f : visual === 'silencer' ? 0x18181b : 0x0ea5e9;
@@ -4729,12 +5464,19 @@ export class DriftEngine {
     this.spawnWorldPickup(itemId, wp.x, wy, wp.z);
   }
 
-  private spawnWorldPickup(itemId: string, x: number, y: number, z: number) {
+  private spawnWorldPickup(
+    itemId: string,
+    x: number,
+    y: number,
+    z: number,
+    options?: { hideGlow?: boolean }
+  ): string {
     const def = INVENTORY_ITEMS[itemId];
-    if (!def) return;
+    if (!def) return '';
+    const hideGlow = Boolean(options?.hideGlow);
 
     const holder = new THREE.Group();
-    holder.position.set(x, y + 0.35, z);
+    holder.position.set(x, y + (hideGlow ? 0 : 0.35), z);
 
     const visualMesh = this.buildHandheldVisualMesh(def.handheldVisual);
     visualMesh.scale.setScalar(1.45);
@@ -4749,21 +5491,27 @@ export class DriftEngine {
     const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.65, 18), ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.position.set(x, y + 0.05, z);
+    if (hideGlow) {
+      ringMesh.visible = false;
+    }
 
     this.scene.add(holder, ringMesh);
+    const id = `pk_${this.worldPickups.length}_${itemId}`;
     this.worldPickups.push({
-      id: `pk_${this.worldPickups.length}_${itemId}`,
+      id,
       itemId,
       slotIndex: def.preferredSlot,
       x,
       y,
       z,
-      baseY: y + 0.35,
+      baseY: y + (hideGlow ? 0 : 0.35),
       mesh: holder,
       ringMesh,
       collected: false,
-      respawnAt: 0
+      respawnAt: 0,
+      hideGlow
     });
+    return id;
   }
 
   private addWalkInShellAndRoof(
@@ -6232,8 +6980,31 @@ export class DriftEngine {
         this.addDetailedTable(interiorGroup, hallLoc, groundY, biome, 0, floorY, hallD * 0.5 - 4.2, 5.2, 0.94, 2.0, 0, m.darkWalnut, goldMat, 'sides_z', m.leatherSofa);
 
         // Luxury mahogany bookshelves & wardrobes flanking hall walls
+        // Left wardrobe is pulled forward to hide the 3-City Reality-Altering Maquette right behind it!
         this.addDetailedShelf(interiorGroup, hallLoc, groundY, biome, -hallW * 0.5 + hallThick + 0.65, floorY, 1.6, 3.2, 2.5, 0.75, -Math.PI * 0.5, m.darkWalnut, 'books');
-        this.addDetailedWardrobe(interiorGroup, hallLoc, groundY, biome, -hallW * 0.5 + hallThick + 0.68, floorY, -3.6, 2.6, 2.6, 0.85, -Math.PI * 0.5, m.darkWalnut, goldMat);
+        const secretWardrobeX = -hallW * 0.5 + hallThick + 2.55;
+        const secretWardrobeZ = -4.2;
+        this.addDetailedWardrobe(interiorGroup, hallLoc, groundY, biome, secretWardrobeX, floorY, secretWardrobeZ, 2.6, 2.6, 0.85, -Math.PI * 0.5 + 0.16, m.darkWalnut, goldMat);
+
+        const maquetteX = -hallW * 0.5 + hallThick + 0.78;
+        const maquetteZ = -4.2;
+        const { group: maquetteGroup, holoRimMat, cityCluster } = buildCityMaquetteDiorama();
+        maquetteGroup.position.set(maquetteX, floorY, maquetteZ);
+        maquetteGroup.rotation.y = Math.PI * 0.5;
+        interiorGroup.add(maquetteGroup);
+        this.addLocalBoxCollider(hallLoc.buildingX, hallLoc.buildingZ, loc.facingRotY, groundY, biome, maquetteX, maquetteZ, 1.24, 1.92, floorY + 1.2);
+        this.maquetteAnimState = { holoRimMat, cityCluster };
+        const maquetteWorld = this.localPointToWorld(hallLoc.buildingX, hallLoc.buildingZ, loc.facingRotY, maquetteX + 0.85, maquetteZ);
+        this.easterEggInteractables.push({
+          id: 'city_maquette',
+          title: 'Maquete das 3 Cidades',
+          subtitle: 'Painel secreto atrás do armário da Mansão L&M',
+          actionLabel: 'Manipular Mundo Real [E]',
+          x: maquetteWorld.x,
+          z: maquetteWorld.z,
+          radius: 4.0
+        });
+
         this.addDetailedShelf(interiorGroup, hallLoc, groundY, biome, hallW * 0.5 - hallThick - 0.65, floorY, -3.4, 3.2, 2.5, 0.75, Math.PI * 0.5, m.darkWalnut, 'books');
         this.addDetailedWardrobe(interiorGroup, hallLoc, groundY, biome, hallW * 0.5 - hallThick - 0.68, floorY, 1.4, 2.6, 2.6, 0.85, Math.PI * 0.5, m.darkWalnut, goldMat);
 
@@ -6881,15 +7652,35 @@ export class DriftEngine {
     neonColor: string,
     neonEnabled: boolean,
     bindPlayerRefs = true,
-    isDroppedCar = false
+    isDroppedCar = false,
+    visualOverride?: VehicleVisualSpec
   ): THREE.Group {
     const car = new THREE.Group();
+    const spec: VehicleVisualSpec = visualOverride
+      ? visualOverride
+      : bindPlayerRefs || isDroppedCar
+      ? {
+          ...extractVehicleVisualSpec(this.carConfig),
+          color: bodyColor,
+          neonColor,
+          neonEnabled
+        }
+      : {
+          color: bodyColor,
+          neonColor,
+          neonEnabled,
+          paintFinish: 'gloss',
+          spoilerStyle: 'street',
+          vinylPattern: 'none',
+          vinylColor: '#f8fafc',
+          decalId: 'none',
+          decalColor: '#f8fafc',
+          customTag: '',
+          wheelFinish: 'gold'
+        };
 
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(bodyColor),
-      metalness: 0.65,
-      roughness: 0.22
-    });
+    const maxAniso = this.renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
+    const bodyMat = createBodyPaintMaterial(bodyColor, spec.paintFinish ?? 'gloss', maxAniso);
 
     // Segmented chassis for dynamic crumpling:
     // 1. Central cabin/chassis base
@@ -6907,31 +7698,76 @@ export class DriftEngine {
     rearBumper.position.set(0, 0.5, -1.65);
     car.add(rearBumper);
 
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.65, 0.04, 4.4),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.3 })
-    );
-    stripe.position.set(0, 0.82, 0);
-    car.add(stripe);
+    // Procedural Hood & Side Vinyl / Decal overlays attached directly to deformable panels
+    const hoodLiveryTex = createHoodLiveryTexture(spec, maxAniso);
+    if (hoodLiveryTex) {
+      const hoodDecalMat = new THREE.MeshStandardMaterial({
+        map: hoodLiveryTex,
+        transparent: true,
+        alphaTest: 0.04,
+        roughness: spec.vinylPattern === 'carbon_hood' ? 0.35 : 0.28,
+        metalness: spec.vinylPattern === 'carbon_hood' ? 0.28 : 0.15,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
+      });
+      const hoodOverlay = new THREE.Mesh(new THREE.PlaneGeometry(2.04, 1.38), hoodDecalMat);
+      hoodOverlay.rotation.x = -Math.PI / 2;
+      hoodOverlay.position.set(0, 0.273, 0);
+      hood.add(hoodOverlay);
+    }
+
+    const sideLiveryTex = createSideLiveryTexture(spec, maxAniso);
+    if (sideLiveryTex) {
+      const sideDecalMat = new THREE.MeshStandardMaterial({
+        map: sideLiveryTex,
+        transparent: true,
+        alphaTest: 0.04,
+        roughness: 0.32,
+        metalness: 0.18,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
+      });
+      const sideGeo = new THREE.PlaneGeometry(3.85, 0.48);
+      const sideL = new THREE.Mesh(sideGeo, sideDecalMat);
+      sideL.position.set(-1.081, -0.01, 0.05);
+      sideL.rotation.y = -Math.PI / 2;
+      const sideR = new THREE.Mesh(sideGeo, sideDecalMat);
+      sideR.position.set(1.081, -0.01, 0.05);
+      sideR.rotation.y = Math.PI / 2;
+      chassis.add(sideL, sideR);
+    }
+
+    if (spec.vinylPattern === 'racing_stripes' || spec.vinylPattern === 'circuit_num') {
+      const stripeCol = new THREE.Color(spec.vinylColor || '#f8fafc');
+      const stripeMat = new THREE.MeshStandardMaterial({ color: stripeCol, roughness: 0.22, metalness: 0.25 });
+      const stripeL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 4.35), stripeMat);
+      stripeL.position.set(-0.14, 0.805, 0);
+      const stripeR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 4.35), stripeMat);
+      stripeR.position.set(0.14, 0.805, 0);
+      car.add(stripeL, stripeR);
+    }
 
     const cabin = new THREE.Mesh(
       new THREE.BoxGeometry(1.68, 0.54, 2.3),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.1 })
+      new THREE.MeshPhysicalMaterial({
+        color: 0x111827,
+        metalness: 0.85,
+        roughness: 0.08,
+        clearcoat: 1.0
+      })
     );
     cabin.position.set(0, 0.98, -0.2);
     car.add(cabin);
 
-    const wingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3 });
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.08, 0.45), wingMat);
-    wing.position.set(0, 1.2, -1.9);
-    car.add(wing);
-
-    const postGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.42, 6);
-    const postL = new THREE.Mesh(postGeo, wingMat);
-    postL.position.set(-0.65, 0.98, -1.9);
-    const postR = new THREE.Mesh(postGeo, wingMat);
-    postR.position.set(0.65, 0.98, -1.9);
-    car.add(postL, postR);
+    const spoilerAssembly = buildCustomSpoilerAssembly(
+      spec.spoilerStyle ?? 'street',
+      bodyColor,
+      spec.vinylColor || '#b3893b'
+    );
+    car.add(spoilerAssembly.group);
+    const { wing, postL, postR } = spoilerAssembly;
 
     const hlMatL = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const hlMatR = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -6962,13 +7798,13 @@ export class DriftEngine {
     tlR.position.set(0.7, 0.6, -2.24);
     car.add(tlL, tlR);
 
-    const wFL = this.createWheelGroup();
+    const wFL = this.createWheelGroup(spec.wheelFinish);
     wFL.position.set(-1.12, 0.36, 1.35);
-    const wFR = this.createWheelGroup();
+    const wFR = this.createWheelGroup(spec.wheelFinish);
     wFR.position.set(1.12, 0.36, 1.35);
-    const wRL = this.createWheelGroup();
+    const wRL = this.createWheelGroup(spec.wheelFinish);
     wRL.position.set(-1.12, 0.36, -1.35);
-    const wRR = this.createWheelGroup();
+    const wRR = this.createWheelGroup(spec.wheelFinish);
     wRR.position.set(1.12, 0.36, -1.35);
     car.add(wFL, wFR, wRL, wRR);
     if (bindPlayerRefs) {
@@ -7038,16 +7874,17 @@ export class DriftEngine {
     return car;
   }
 
-  private createWheelGroup(): THREE.Group {
+  private createWheelGroup(wheelFinish?: WheelFinishId): THREE.Group {
     const wg = new THREE.Group();
     const tire = new THREE.Mesh(
       new THREE.CylinderGeometry(0.36, 0.36, 0.32, 16),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 })
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 })
     );
     tire.rotation.z = Math.PI / 2;
+    const rimProps = getWheelRimMaterialProps(wheelFinish ?? 'gold');
     const rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 0.34, 8),
-      new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.2 })
+      new THREE.CylinderGeometry(0.24, 0.24, 0.34, 10),
+      new THREE.MeshStandardMaterial(rimProps)
     );
     rim.rotation.z = Math.PI / 2;
     wg.add(tire, rim);
@@ -7061,10 +7898,17 @@ export class DriftEngine {
     isDroppedMoto = false
   ): THREE.Group {
     const moto = new THREE.Group();
-
-    const frameMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(bodyColor), metalness: 0.65, roughness: 0.25 });
+    const spec = bindPlayerRefs || isDroppedMoto ? extractVehicleVisualSpec(this.carConfig) : null;
+    const frameMat = createBodyPaintMaterial(
+      bodyColor,
+      spec?.paintFinish ?? 'gloss',
+      this.renderer?.capabilities?.getMaxAnisotropy?.() ?? 4
+    );
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.4 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(accentColor), metalness: 0.8, roughness: 0.2 });
+    const rimProps = getWheelRimMaterialProps(spec?.wheelFinish ?? 'gold');
+    const rimMat = new THREE.MeshStandardMaterial(
+      spec ? rimProps : { color: new THREE.Color(accentColor), metalness: 0.8, roughness: 0.2 }
+    );
 
     const createMotoWheel = () => {
       const wg = new THREE.Group();
@@ -7118,9 +7962,13 @@ export class DriftEngine {
     if (bindPlayerRefs) {
       // Realistic Sculpted Motorcycle Rider leaning forward (styled by characterConfig)
       const ch = this.characterConfig;
-      const jacketMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.jacketColor), roughness: 0.45 });
+      const jacketMat = createCharacterFabricMaterial(ch.jacketColor, ch.jacketFinish ?? 'leather');
       const riderPantsMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.pantsColor), roughness: 0.78 });
-      const gloveMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.55 });
+      const gearAccentHex = ch.accentColor || '#38bdf8';
+      const gloveMat = new THREE.MeshStandardMaterial({
+        color: ch.gloves === 'none' ? new THREE.Color(ch.skinTone) : 0x18181b,
+        roughness: 0.55
+      });
       const bootMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.shoeColor), roughness: 0.42 });
 
       const riderGroup = new THREE.Group();
@@ -7150,19 +7998,21 @@ export class DriftEngine {
       chinGuard.rotation.x = 0.35;
       const visor = new THREE.Mesh(
         new THREE.CylinderGeometry(0.165, 0.165, 0.085, 12, 1, false, -0.85, 1.7),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(gearAccentHex) })
       );
       visor.position.set(0, 1.48, 0.16);
 
+      const skinMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.skinTone), roughness: 0.58 });
+      const motoArmMat = ch.jacketStyle === 'tank_top' ? skinMat : jacketMat;
       // Sculpted bent rider arms gripping handlebars
       const makeRiderArm = (side: -1 | 1) => {
         const armGrp = new THREE.Group();
-        const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.072, 8, 8), jacketMat);
+        const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.072, 8, 8), motoArmMat);
         deltoid.position.set(side * 0.23, 1.26, 0.05);
-        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.052, 0.27, 8), jacketMat);
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.052, 0.27, 8), motoArmMat);
         upperArm.position.set(side * 0.25, 1.14, 0.15);
         upperArm.rotation.set(-0.78, 0, -side * 0.12);
-        const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.038, 0.26, 8), jacketMat);
+        const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.038, 0.26, 8), motoArmMat);
         forearm.position.set(side * 0.26, 1.03, 0.34);
         forearm.rotation.set(-1.35, 0, -side * 0.08);
         const glove = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), gloveMat);
@@ -7593,9 +8443,16 @@ export class DriftEngine {
 
   private buildBicycle(frameColor: string, bindPlayerRefs = true): THREE.Group {
     const bike = new THREE.Group();
-    const frameMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(frameColor), metalness: 0.5, roughness: 0.3 });
+    const spec = bindPlayerRefs ? extractVehicleVisualSpec(this.carConfig) : null;
+    const frameMat = createBodyPaintMaterial(
+      frameColor,
+      spec?.paintFinish ?? 'gloss',
+      this.renderer?.capabilities?.getMaxAnisotropy?.() ?? 4
+    );
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 });
+    const steelMat = new THREE.MeshStandardMaterial(
+      spec ? getWheelRimMaterialProps(spec.wheelFinish ?? 'chrome') : { color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 }
+    );
 
     const createBikeWheel = () => {
       const wg = new THREE.Group();
@@ -7650,7 +8507,7 @@ export class DriftEngine {
     if (bindPlayerRefs) {
       // Sculpted Cyclist (styled by characterConfig)
       const ch = this.characterConfig;
-      const shirtMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.jacketColor), roughness: 0.65 });
+      const shirtMat = createCharacterFabricMaterial(ch.jacketColor, ch.jacketFinish ?? 'leather');
       const pantsMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.pantsColor), roughness: 0.78 });
       const skinMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.skinTone), roughness: 0.58 });
       const shoeMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.shoeColor), roughness: 0.45 });
@@ -7677,11 +8534,12 @@ export class DriftEngine {
       helmet.scale.set(0.95, 1.0, 1.08);
       helmet.position.set(0, 1.6, 0.11);
 
+      const bikeUpperArmMat = ch.jacketStyle === 'tank_top' ? skinMat : shirtMat;
       const makeBikeArm = (side: -1 | 1) => {
         const grp = new THREE.Group();
-        const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 8), shirtMat);
+        const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 8), bikeUpperArmMat);
         deltoid.position.set(side * 0.21, 1.4, 0.04);
-        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.046, 0.27, 8), shirtMat);
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.046, 0.27, 8), bikeUpperArmMat);
         upperArm.position.set(side * 0.23, 1.27, 0.16);
         upperArm.rotation.set(-0.72, 0, -side * 0.1);
         const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.034, 0.25, 8), skinMat);
@@ -7721,9 +8579,17 @@ export class DriftEngine {
 
   private buildSkateboard(accentColor: string, bindPlayerRefs = true): THREE.Group {
     const skate = new THREE.Group();
-    const deckMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+    const spec = bindPlayerRefs ? extractVehicleVisualSpec(this.carConfig) : null;
+    const maxAniso = this.renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
+    const deckMat = createBodyPaintMaterial(
+      spec ? spec.color : '#1e293b',
+      spec?.paintFinish ?? 'matte',
+      maxAniso
+    );
     const bottomDeckMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(accentColor), roughness: 0.4 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.3 });
+    const wheelMat = new THREE.MeshStandardMaterial(
+      spec ? getWheelRimMaterialProps(spec.wheelFinish ?? 'gold') : { color: 0xfef08a, roughness: 0.3 }
+    );
     const truckMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.25 });
 
     const deck = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 1.15), deckMat);
@@ -7731,6 +8597,25 @@ export class DriftEngine {
     const underside = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.02, 1.05), bottomDeckMat);
     underside.position.y = 0.115;
     skate.add(deck, underside);
+
+    if (spec) {
+      const deckTex = createHoodLiveryTexture(spec, maxAniso);
+      if (deckTex) {
+        const deckOverlay = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.28, 1.04),
+          new THREE.MeshStandardMaterial({
+            map: deckTex,
+            transparent: true,
+            alphaTest: 0.04,
+            polygonOffset: true,
+            polygonOffsetFactor: -1
+          })
+        );
+        deckOverlay.rotation.x = -Math.PI / 2;
+        deckOverlay.position.y = 0.162;
+        skate.add(deckOverlay);
+      }
+    }
 
     const wheelPositions: Array<[number, number]> = [
       [-0.14, 0.36],
@@ -7754,7 +8639,7 @@ export class DriftEngine {
     if (bindPlayerRefs) {
       // Sculpted Skater standing sideways on board (styled by characterConfig)
       const ch = this.characterConfig;
-      const hoodieMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.jacketColor), roughness: 0.65 });
+      const hoodieMat = createCharacterFabricMaterial(ch.jacketColor, ch.jacketFinish ?? 'leather');
       const jeansMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.pantsColor), roughness: 0.78 });
       const skinMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.skinTone), roughness: 0.58 });
       const shoeMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.shoeColor), roughness: 0.45 });
@@ -7809,13 +8694,14 @@ export class DriftEngine {
       );
       cap.position.set(0, 1.49, 0.02);
 
+      const skateArmMat = ch.jacketStyle === 'tank_top' ? skinMat : hoodieMat;
       const makeSkateArm = (side: -1 | 1) => {
         const grp = new THREE.Group();
         grp.position.set(side * 0.22, 1.24, side * -0.12);
         grp.rotation.z = -side * 0.48;
-        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.046, 0.25, 8), hoodieMat);
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.046, 0.25, 8), skateArmMat);
         upperArm.position.y = -0.12;
-        const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.23, 8), hoodieMat);
+        const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.23, 8), skateArmMat);
         forearm.position.set(0, -0.32, 0.06);
         forearm.rotation.x = -0.48;
         const hand = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), skinMat);
@@ -7836,19 +8722,54 @@ export class DriftEngine {
 
   private buildArticulatedPlayerMesh(
     _accentColor: string,
-    bindPlayerRefs: boolean
+    bindPlayerRefs: boolean,
+    overrideConfig?: CharacterProfileConfig
   ): { group: THREE.Group; rig: ArticulatedRig } {
     const person = new THREE.Group();
-    const ch = this.characterConfig;
-    const buildScaleX = ch.build === 'slim' ? 0.86 : ch.build === 'heavy' ? 1.18 : 1.0;
+    const ch = overrideConfig ?? this.characterConfig;
+    const hScale = Math.max(0.84, Math.min(1.16, (ch.heightCm ?? 172) / 172));
+    const buildScaleX =
+      ch.build === 'slim'
+        ? 0.84
+        : ch.build === 'average'
+        ? 0.98
+        : ch.build === 'muscular'
+        ? 1.2
+        : ch.build === 'heavy'
+        ? 1.22
+        : 1.02;
+    const chestDepthScale = ch.build === 'muscular' ? 0.74 : ch.build === 'slim' ? 0.6 : 0.66;
 
-    const jacketMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.jacketColor), roughness: 0.44 });
+    const jacketStyle = ch.jacketStyle ?? 'bomber';
+    const jacketFinish = ch.jacketFinish ?? 'leather';
+    const accentHex = ch.accentColor || '#b3893b';
+    const glovesStyle = ch.gloves ?? 'racing';
+    const emblemId = ch.emblem ?? 'lm_crest';
+    const isTankTop = jacketStyle === 'tank_top';
+
+    const jacketMat = createCharacterFabricMaterial(ch.jacketColor, jacketFinish);
+    const accentMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(accentHex), roughness: 0.38, metalness: 0.25 });
     const shirtMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.shirtColor), roughness: 0.82 });
     const jeansMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.pantsColor), roughness: 0.78 });
     const skinMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.skinTone), roughness: 0.58 });
+    const handMat =
+      glovesStyle === 'none'
+        ? skinMat
+        : new THREE.MeshStandardMaterial({
+            color: glovesStyle === 'tactical' ? 0x27272a : 0x111827,
+            roughness: 0.48,
+            metalness: 0.15
+          });
     const hairMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.hairColor), roughness: 0.86 });
+    const facialHairMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(ch.facialHairColor ?? ch.hairColor),
+      roughness: 0.88
+    });
     const shoeMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(ch.shoeColor), roughness: 0.38 });
-    const soleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+    const soleMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(ch.shoeAccentColor ?? '#e2e8f0'),
+      roughness: 0.62
+    });
     const beltMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.45 });
     const buckleMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.85, roughness: 0.25 });
 
@@ -7857,91 +8778,189 @@ export class DriftEngine {
       this.footBodyGroup = bodyRoot;
     }
 
-    // Proportional ~1.78m human height metrics (sole bottom rests flush at y = 0)
-    const thighLen = 0.4;
-    const shinLen = 0.4;
-    const shoeHeight = 0.08;
-    const baseHipY = thighLen + shinLen + shoeHeight; // 0.88m hip height
+    // Scaled human height metrics in world meters (sole bottom rests flush at y = 0)
+    const thighLen = 0.4 * hScale;
+    const shinLen = 0.4 * hScale;
+    const shoeHeight = 0.08 * (0.4 + 0.6 * hScale);
+    const baseHipY = thighLen + shinLen + shoeHeight;
 
     // 1. Sculpted Pelvis + Belt
     const pelvis = new THREE.Group();
     pelvis.position.set(0, baseHipY, 0);
     const pelvisMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.165 * buildScaleX, 0.155 * buildScaleX, 0.14, 12),
+      new THREE.CylinderGeometry(0.165 * buildScaleX, 0.155 * buildScaleX, 0.14 * hScale, 12),
       jeansMat
     );
     pelvisMesh.scale.set(1.06, 1, 0.68);
-    pelvisMesh.position.y = 0.025;
+    pelvisMesh.position.y = 0.025 * hScale;
     const belt = new THREE.Mesh(
       new THREE.CylinderGeometry(0.169 * buildScaleX, 0.169 * buildScaleX, 0.036, 12),
       beltMat
     );
     belt.scale.set(1.06, 1, 0.7);
-    belt.position.y = 0.08;
+    belt.position.y = 0.08 * hScale;
     const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.025), buckleMat);
-    buckle.position.set(0, 0.08, 0.122 * buildScaleX);
+    buckle.position.set(0, 0.08 * hScale, 0.122 * buildScaleX);
     pelvis.add(pelvisMesh, belt, buckle);
 
-    // 2. Lumbar Spine -> Thoracic Chest (Ribcage + Jacket Lapels + Collar)
+    // 2. Lumbar Spine -> Thoracic Chest (Tank Top / Zipper Jacket / Bomber / Racing Suit / Hoodie / Tactical Vest)
     const spine = new THREE.Group();
-    spine.position.set(0, 0.085, 0);
-    const lumbarH = 0.22;
+    spine.position.set(0, 0.085 * hScale, 0);
+    const lumbarH = 0.22 * hScale;
+    const torsoOuterMat = isTankTop ? shirtMat : jacketMat;
     const waist = new THREE.Mesh(
       new THREE.CylinderGeometry(0.16 * buildScaleX, 0.158 * buildScaleX, lumbarH, 12),
-      jacketMat
+      torsoOuterMat
     );
-    waist.scale.set(1.06, 1, 0.68);
+    waist.scale.set(1.06, 1, chestDepthScale);
     waist.position.y = lumbarH * 0.5;
-    const waistTee = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.082 * buildScaleX, 0.075 * buildScaleX, lumbarH * 0.96, 8),
-      shirtMat
-    );
-    waistTee.position.set(0, lumbarH * 0.5, 0.062 * buildScaleX);
-    spine.add(waist, waistTee);
+    spine.add(waist);
+
+    if (!isTankTop) {
+      const waistTee = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.082 * buildScaleX, 0.075 * buildScaleX, lumbarH * 0.96, 8),
+        jacketStyle === 'racing_suit' ? accentMat : jacketStyle === 'hoodie' ? jacketMat : shirtMat
+      );
+      waistTee.position.set(0, lumbarH * 0.5, 0.062 * buildScaleX);
+      spine.add(waistTee);
+    }
 
     const chest = new THREE.Group();
     chest.position.set(0, lumbarH, 0);
-    const chestH = 0.31;
+    const chestH = 0.31 * hScale;
     const ribcage = new THREE.Mesh(
       new THREE.CylinderGeometry(0.205 * buildScaleX, 0.16 * buildScaleX, chestH, 12),
-      jacketMat
+      torsoOuterMat
     );
-    ribcage.scale.set(1.08, 1, 0.66);
+    ribcage.scale.set(1.08, 1, chestDepthScale);
     ribcage.position.y = chestH * 0.5;
+    chest.add(ribcage);
 
-    const chestTee = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.095 * buildScaleX, 0.078 * buildScaleX, chestH * 0.95, 8),
-      shirtMat
-    );
-    chestTee.scale.set(1.0, 1, 0.72);
-    chestTee.position.set(0, chestH * 0.49, 0.072 * buildScaleX);
+    if (isTankTop) {
+      // Bare skin chest scoop & tank straps showing muscular traps/deltoids
+      const skinScoop = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.105 * buildScaleX, 0.072 * buildScaleX, chestH * 0.34, 10),
+        skinMat
+      );
+      skinScoop.scale.set(1.05, 1, 0.72);
+      skinScoop.position.set(0, chestH * 0.85, 0.032 * buildScaleX);
+      const collarSkin = new THREE.Mesh(
+        new THREE.TorusGeometry(0.095 * buildScaleX, 0.025, 6, 12, Math.PI * 1.45),
+        skinMat
+      );
+      collarSkin.rotation.x = Math.PI * 0.5;
+      collarSkin.rotation.z = Math.PI * 0.78;
+      collarSkin.position.set(0, chestH + 0.004, -0.005);
+      const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.055 * buildScaleX, 0.055, 0.15), shirtMat);
+      strapL.position.set(-0.11 * buildScaleX, chestH - 0.015, 0);
+      const strapR = strapL.clone();
+      strapR.position.x = 0.11 * buildScaleX;
+      chest.add(skinScoop, collarSkin, strapL, strapR);
+    } else {
+      const chestTee = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.095 * buildScaleX, 0.078 * buildScaleX, chestH * 0.95, 8),
+        jacketStyle === 'racing_suit' ? jacketMat : jacketStyle === 'hoodie' ? jacketMat : shirtMat
+      );
+      chestTee.scale.set(1.0, 1, 0.72);
+      chestTee.position.set(0, chestH * 0.49, 0.072 * buildScaleX);
 
-    const collar = new THREE.Mesh(
-      new THREE.TorusGeometry(0.088 * buildScaleX, 0.024, 6, 12, Math.PI * 1.45),
-      jacketMat
-    );
-    collar.rotation.x = Math.PI * 0.5;
-    collar.rotation.z = Math.PI * 0.78;
-    collar.position.set(0, chestH + 0.005, -0.005);
+      const collar = new THREE.Mesh(
+        new THREE.TorusGeometry(0.088 * buildScaleX, 0.024, 6, 12, Math.PI * 1.45),
+        jacketStyle === 'bomber' ? accentMat : jacketMat
+      );
+      collar.rotation.x = Math.PI * 0.5;
+      collar.rotation.z = Math.PI * 0.78;
+      collar.position.set(0, chestH + 0.005, -0.005);
 
-    const lapelL = new THREE.Mesh(new THREE.BoxGeometry(0.055 * buildScaleX, 0.22, 0.03), jacketMat);
-    lapelL.position.set(-0.072 * buildScaleX, chestH * 0.62, 0.115 * buildScaleX);
-    lapelL.rotation.set(-0.08, 0.18, -0.14);
-    const lapelR = lapelL.clone();
-    lapelR.position.x = 0.072 * buildScaleX;
-    lapelR.rotation.set(-0.08, -0.18, 0.14);
-    chest.add(ribcage, chestTee, collar, lapelL, lapelR);
+      const lapelL = new THREE.Mesh(new THREE.BoxGeometry(0.055 * buildScaleX, 0.22 * hScale, 0.03), jacketMat);
+      lapelL.position.set(-0.072 * buildScaleX, chestH * 0.62, 0.115 * buildScaleX);
+      lapelL.rotation.set(-0.08, 0.18, -0.14);
+      const lapelR = lapelL.clone();
+      lapelR.position.x = 0.072 * buildScaleX;
+      lapelR.rotation.set(-0.08, -0.18, 0.14);
+      chest.add(chestTee, collar);
+
+      if (jacketStyle === 'racing_suit') {
+        const stripL = new THREE.Mesh(new THREE.BoxGeometry(0.032, chestH * 0.96, 0.025), accentMat);
+        stripL.position.set(-0.095 * buildScaleX, chestH * 0.5, 0.125 * buildScaleX);
+        const stripR = stripL.clone();
+        stripR.position.x = 0.095 * buildScaleX;
+        const raceBelt = new THREE.Mesh(new THREE.BoxGeometry(0.32 * buildScaleX, 0.04, 0.22), accentMat);
+        raceBelt.position.set(0, 0.02, 0);
+        chest.add(stripL, stripR, raceBelt);
+      } else if (jacketStyle === 'hoodie') {
+        const hoodRest = new THREE.Mesh(new THREE.SphereGeometry(0.11 * buildScaleX, 10, 8), jacketMat);
+        hoodRest.scale.set(1.2, 0.55, 0.9);
+        hoodRest.position.set(0, chestH - 0.02, -0.11);
+        const drawL = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.16, 5), accentMat);
+        drawL.position.set(-0.032, chestH - 0.08, 0.138 * buildScaleX);
+        const drawR = drawL.clone();
+        drawR.position.x = 0.032;
+        chest.add(hoodRest, drawL, drawR);
+      } else if (jacketStyle === 'tactical_vest') {
+        const vestMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72 });
+        const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.24 * buildScaleX, 0.23 * hScale, 0.04), vestMat);
+        frontPlate.position.set(0, chestH * 0.5, 0.128 * buildScaleX);
+        const backPlate = frontPlate.clone();
+        backPlate.position.z = -0.122 * buildScaleX;
+        const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.05, 0.24), accentMat);
+        strapL.position.set(-0.09 * buildScaleX, chestH - 0.01, 0);
+        const strapR = strapL.clone();
+        strapR.position.x = 0.09 * buildScaleX;
+        chest.add(frontPlate, backPlate, strapL, strapR);
+      } else if (jacketStyle === 'zipper') {
+        const zipTrackL = new THREE.Mesh(new THREE.BoxGeometry(0.013, chestH * 0.92, 0.02), buckleMat);
+        zipTrackL.position.set(-0.052 * buildScaleX, chestH * 0.48, 0.128 * buildScaleX);
+        const zipTrackR = zipTrackL.clone();
+        zipTrackR.position.x = 0.052 * buildScaleX;
+        const zipWaist = new THREE.Mesh(new THREE.BoxGeometry(0.013, lumbarH * 0.9, 0.02), buckleMat);
+        zipWaist.position.set(-0.052 * buildScaleX, lumbarH * 0.48, 0.112 * buildScaleX);
+        const zipWaistR = zipWaist.clone();
+        zipWaistR.position.x = 0.052 * buildScaleX;
+        spine.add(zipWaist, zipWaistR);
+        chest.add(lapelL, lapelR, zipTrackL, zipTrackR);
+      } else {
+        chest.add(lapelL, lapelR);
+        if (jacketStyle === 'leather') {
+          const zip = new THREE.Mesh(new THREE.BoxGeometry(0.015, chestH * 0.8, 0.02), buckleMat);
+          zip.position.set(0.055 * buildScaleX, chestH * 0.5, 0.125 * buildScaleX);
+          zip.rotation.z = -0.12;
+          chest.add(zip);
+        } else {
+          const hemTrim = new THREE.Mesh(new THREE.BoxGeometry(0.32 * buildScaleX, 0.03, 0.21), accentMat);
+          hemTrim.position.set(0, 0.015, 0);
+          chest.add(hemTrim);
+        }
+      }
+    }
+
+    if (emblemId !== 'none') {
+      const emblemTex = createCharacterEmblemTexture(emblemId, accentHex);
+      if (emblemTex) {
+        const badgeMat = new THREE.MeshBasicMaterial({
+          map: emblemTex,
+          transparent: true,
+          alphaTest: 0.08
+        });
+        const chestBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.095, 0.095), badgeMat);
+        chestBadge.position.set(0.09 * buildScaleX, chestH * 0.62, 0.142 * buildScaleX);
+        const backBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), badgeMat);
+        backBadge.position.set(0, chestH * 0.58, -0.145 * buildScaleX);
+        backBadge.rotation.y = Math.PI;
+        chest.add(chestBadge, backBadge);
+      }
+    }
     spine.add(chest);
 
-    // 3. Articulated Neck + Anatomical Head (Cranium + Jawline + Nose + Ears + Eyes + Hair)
+    // 3. Articulated Neck + Anatomical Head (Cranium + Jawline + Nose + Ears + Eyes + Facial Hair + Hair)
     const neck = new THREE.Group();
     neck.position.set(0, chestH, 0);
-    const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.066, 0.1, 10), skinMat);
-    neckMesh.position.y = 0.045;
+    const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.066, 0.1 * hScale, 10), skinMat);
+    neckMesh.position.y = 0.045 * hScale;
     neck.add(neckMesh);
 
     const head = new THREE.Group();
-    head.position.set(0, 0.165, 0);
+    head.position.set(0, 0.16 * hScale, 0);
     const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.142, 14, 12), skinMat);
     cranium.scale.set(buildScaleX > 1.05 ? 1.0 : 0.92, 1.03, 1.0);
     const jawline = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.058, 0.095, 10), skinMat);
@@ -7971,7 +8990,7 @@ export class DriftEngine {
       eg.add(scl, iris);
       return eg;
     };
-    const browL = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.01, 0.016), hairMat);
+    const browL = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.01, 0.016), facialHairMat);
     browL.position.set(-0.046, 0.056, 0.132);
     const browR = browL.clone();
     browR.position.x = 0.046;
@@ -7979,10 +8998,63 @@ export class DriftEngine {
     mouth.position.set(0, -0.068, 0.122);
     head.add(cranium, jawline, earL, earR, noseBridge, makeEye(-0.046), makeEye(0.046), browL, browR, mouth);
 
+    // 3D Facial Hair (Beard & Mustache / Goatee / Stubble)
+    const facialHair = ch.facialHair ?? 'none';
+    if (facialHair === 'beard_mustache') {
+      const beardJaw = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.106, 0.068, 0.095, 10, 1, false, -Math.PI * 0.56, Math.PI * 1.12),
+        facialHairMat
+      );
+      beardJaw.scale.set(0.98, 1, 0.96);
+      beardJaw.position.set(0, -0.08, 0.032);
+      const chinCap = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), facialHairMat);
+      chinCap.scale.set(1.05, 0.72, 0.95);
+      chinCap.position.set(0, -0.108, 0.066);
+      const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.018, 0.024), facialHairMat);
+      mustache.position.set(0, -0.044, 0.128);
+      head.add(beardJaw, chinCap, mustache);
+    } else if (facialHair === 'goatee') {
+      const chinBeard = new THREE.Mesh(new THREE.SphereGeometry(0.05, 9, 8), facialHairMat);
+      chinBeard.scale.set(0.95, 0.85, 0.82);
+      chinBeard.position.set(0, -0.1, 0.088);
+      const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.015, 0.022), facialHairMat);
+      mustache.position.set(0, -0.044, 0.128);
+      head.add(chinBeard, mustache);
+    } else if (facialHair === 'stubble') {
+      const stubble = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.101, 0.062, 0.075, 10, 1, false, -Math.PI * 0.5, Math.PI),
+        facialHairMat
+      );
+      stubble.position.set(0, -0.078, 0.03);
+      head.add(stubble);
+    }
+
     if (ch.hairStyle === 'mohawk') {
       const mohawk = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.16, 0.25), hairMat);
       mohawk.position.set(0, 0.15, -0.01);
       head.add(mohawk);
+    } else if (ch.hairStyle === 'medium') {
+      const topHair = new THREE.Mesh(new THREE.SphereGeometry(0.151, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+      topHair.scale.set(0.98, 1.09, 1.07);
+      topHair.position.set(0, 0.022, -0.01);
+      const sideLockL = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.12, 0.14), hairMat);
+      sideLockL.position.set(-0.124, -0.01, -0.02);
+      const sideLockR = sideLockL.clone();
+      sideLockR.position.x = 0.124;
+      const napeHair = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.126, 0.13, 10), hairMat);
+      napeHair.scale.set(1.0, 1, 0.58);
+      napeHair.position.set(0, -0.025, -0.078);
+      head.add(topHair, sideLockL, sideLockR, napeHair);
+    } else if (ch.hairStyle === 'elder') {
+      const elderBack = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.144, 0.138, 0.11, 12, 1, false, Math.PI * 0.42, Math.PI * 1.16),
+        hairMat
+      );
+      elderBack.position.set(0, 0.018, -0.015);
+      const elderCrown = new THREE.Mesh(new THREE.SphereGeometry(0.146, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), hairMat);
+      elderCrown.scale.set(0.93, 0.96, 0.96);
+      elderCrown.position.set(0, 0.036, -0.026);
+      head.add(elderBack, elderCrown);
     } else if (ch.hairStyle === 'long') {
       const topHair = new THREE.Mesh(new THREE.SphereGeometry(0.148, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
       topHair.scale.set(0.95, 1.05, 1.04);
@@ -8009,17 +9081,17 @@ export class DriftEngine {
       helmetVisor.position.set(0, 0.015, 0.02);
       head.add(helmetShell, helmetVisor);
     } else {
-      const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.148, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
-      hairCap.scale.set(0.94, ch.hairStyle === 'fade' ? 0.98 : 1.06, 1.03);
-      hairCap.position.set(0, 0.018, -0.008);
+      const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.148, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMat);
+      hairCap.scale.set(0.94, ch.hairStyle === 'fade' ? 0.98 : 1.02, 1.03);
+      hairCap.position.set(0, 0.016, -0.008);
       head.add(hairCap);
     }
 
-    if (ch.hairStyle !== 'helmet' && ch.hairStyle !== 'cap') {
+    if (ch.hairStyle === 'medium' || ch.hairStyle === 'fade') {
       for (let s = 0; s < 5; s++) {
-        const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.024, 0.11, 6), hairMat);
-        strand.position.set((s - 2) * 0.042, 0.145, 0.015 + (s % 2) * 0.025);
-        strand.rotation.x = 0.25 + (s - 2) * 0.12;
+        const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.024, 0.1, 6), hairMat);
+        strand.position.set((s - 2) * 0.042, 0.138, 0.02 + (s % 2) * 0.025);
+        strand.rotation.x = 0.35 + (s - 2) * 0.1;
         head.add(strand);
       }
     }
@@ -8051,12 +9123,17 @@ export class DriftEngine {
     chest.add(neck);
 
     // 4. Articulated Clavicles -> Shoulders -> Elbows -> Wrists & Articulated Hands
+    const armMat = isTankTop ? skinMat : jacketMat;
+    const armUpperLen = 0.27 * hScale;
+    const armForeLen = 0.25 * hScale;
+    const armMuscleBoost = ch.build === 'muscular' ? 1.12 : 1.0;
+
     const makeArticulatedArm = (side: -1 | 1) => {
       const clavicle = new THREE.Group();
-      clavicle.position.set(side * 0.065 * buildScaleX, chestH - 0.045, 0);
+      clavicle.position.set(side * 0.065 * buildScaleX, chestH - 0.045 * hScale, 0);
       const trap = new THREE.Mesh(
         new THREE.CylinderGeometry(0.042 * buildScaleX, 0.062 * buildScaleX, 0.16 * buildScaleX, 8),
-        jacketMat
+        armMat
       );
       trap.rotation.z = side * Math.PI * 0.42;
       trap.position.set(side * 0.075 * buildScaleX, 0.008, 0);
@@ -8064,43 +9141,49 @@ export class DriftEngine {
 
       const shoulder = new THREE.Group();
       shoulder.position.set(side * 0.175 * buildScaleX, -0.015, 0);
-      const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.068 * buildScaleX, 10, 8), jacketMat);
+      const shoulderCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.068 * buildScaleX * armMuscleBoost, 10, 8),
+        armMat
+      );
       shoulderCap.scale.set(1.02, 1.15, 0.98);
       const upperArm = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.062 * buildScaleX, 0.05 * buildScaleX, 0.27, 10),
-        jacketMat
+        new THREE.CylinderGeometry(0.062 * buildScaleX * armMuscleBoost, 0.05 * buildScaleX * armMuscleBoost, armUpperLen, 10),
+        armMat
       );
-      upperArm.position.y = -0.135;
+      upperArm.position.y = -armUpperLen * 0.5;
       shoulder.add(shoulderCap, upperArm);
 
       const elbow = new THREE.Group();
-      elbow.position.set(0, -0.27, 0);
-      const elbowSphere = new THREE.Mesh(new THREE.SphereGeometry(0.05 * buildScaleX, 8, 8), jacketMat);
+      elbow.position.set(0, -armUpperLen, 0);
+      const elbowSphere = new THREE.Mesh(new THREE.SphereGeometry(0.05 * buildScaleX * armMuscleBoost, 8, 8), armMat);
       const forearm = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.052 * buildScaleX, 0.036 * buildScaleX, 0.25, 10),
-        jacketMat
+        new THREE.CylinderGeometry(0.052 * buildScaleX * armMuscleBoost, 0.036 * buildScaleX, armForeLen, 10),
+        armMat
       );
-      forearm.position.y = -0.125;
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.038 * buildScaleX, 0.038 * buildScaleX, 0.025, 8), shirtMat);
-      cuff.position.y = -0.245;
-      elbow.add(elbowSphere, forearm, cuff);
+      forearm.position.y = -armForeLen * 0.5;
+      elbow.add(elbowSphere, forearm);
+      if (!isTankTop) {
+        const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.038 * buildScaleX, 0.038 * buildScaleX, 0.025, 8), shirtMat);
+        cuff.position.y = -armForeLen + 0.005;
+        elbow.add(cuff);
+      }
 
       const wrist = new THREE.Group();
-      wrist.position.set(0, -0.255, 0);
-      const wristBall = new THREE.Mesh(new THREE.SphereGeometry(0.03, 7, 7), skinMat);
-      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.072, 0.032), skinMat);
+      wrist.position.set(0, -armForeLen - 0.005, 0);
+      const wristBall = new THREE.Mesh(new THREE.SphereGeometry(0.03, 7, 7), glovesStyle !== 'none' ? accentMat : handMat);
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.072, 0.032), handMat);
       palm.position.y = -0.04;
       wrist.add(wristBall, palm);
 
       for (let fi = 0; fi < 4; fi++) {
         const fingerOffset = (fi - 1.5) * 0.015;
         const fingerLen = fi === 3 ? 0.042 : fi === 0 ? 0.05 : 0.056;
-        const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0055, fingerLen, 5), skinMat);
+        const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0055, fingerLen, 5), handMat);
         finger.position.set(fingerOffset, -0.075 - fingerLen * 0.45, 0.01);
         finger.rotation.x = 0.22 + fi * 0.05;
         wrist.add(finger);
       }
-      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.0065, 0.042, 5), skinMat);
+      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.0065, 0.042, 5), handMat);
       thumb.position.set(-side * 0.032, -0.048, 0.018);
       thumb.rotation.set(0.25, 0, -side * 0.55);
       wrist.add(thumb);
@@ -8166,6 +9249,13 @@ export class DriftEngine {
       const heelSole = new THREE.Mesh(new THREE.BoxGeometry(0.116 * buildScaleX, 0.022, 0.136), soleMat);
       heelSole.position.set(0, -shoeHeight + 0.011, 0.005);
       ankle.add(ankleBall, heelUpper, heelSole);
+      if (ch.shoeAccentColor) {
+        const stripeL = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.02, 0.085), soleMat);
+        stripeL.position.set(-0.056 * buildScaleX, -0.034, 0.015);
+        const stripeR = stripeL.clone();
+        stripeR.position.x = 0.056 * buildScaleX;
+        ankle.add(stripeL, stripeR);
+      }
 
       const toe = new THREE.Group();
       toe.position.set(0, -shoeHeight + 0.02, 0.07);
@@ -8248,6 +9338,17 @@ export class DriftEngine {
     }
     this.droppedCarGroup = dc;
     this.scene.add(dc);
+
+    const droppedCop = this.buildPoliceCar().copGroup;
+    droppedCop.rotation.order = 'YXZ';
+    droppedCop.visible = false;
+    if (this.graphicsQuality === 'ultra') {
+      droppedCop.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
+      });
+    }
+    this.droppedPoliceCarGroup = droppedCop;
+    this.scene.add(droppedCop);
 
     // Riderless dropped motorcycle (with identical high-fidelity frame and crash deformation)
     const dm = this.buildMotorcycle(frameColor, neonColor, false, true);
@@ -10022,6 +11123,7 @@ export class DriftEngine {
       this.vulnerableTimer = 0;
     }
     if (this.droppedCarGroup) this.droppedCarGroup.visible = false;
+    if (this.droppedPoliceCarGroup) this.droppedPoliceCarGroup.visible = false;
     if (this.droppedMotoGroup) this.droppedMotoGroup.visible = false;
     if (this.droppedBikeGroup) this.droppedBikeGroup.visible = false;
     if (this.droppedSkateGroup) this.droppedSkateGroup.visible = false;
@@ -10053,7 +11155,15 @@ export class DriftEngine {
     this.sittingBench = null;
     this.locomotionMode = mode;
 
-    this.carGroup.visible = mode === 'car';
+    if (mode !== 'car') {
+      this.isDrivingPoliceCruiser = false;
+      this.policeDisguiseActive = false;
+    }
+
+    this.carGroup.visible = mode === 'car' && !this.isDrivingPoliceCruiser;
+    if (this.policePlayerGroup) {
+      this.policePlayerGroup.visible = mode === 'car' && this.isDrivingPoliceCruiser;
+    }
     this.motoGroup.visible = mode === 'motorcycle';
     this.bikeGroup.visible = mode === 'bicycle';
     this.skateGroup.visible = mode === 'skateboard';
@@ -10061,12 +11171,18 @@ export class DriftEngine {
     if (this.trainSteamGroup) this.trainSteamGroup.visible = true;
     if (this.trainElectricGroup) this.trainElectricGroup.visible = true;
 
-    const useEquippedStats = mode === this.equippedVehicleMode;
+    const useEquippedStats = mode === this.equippedVehicleMode && !this.isDrivingPoliceCruiser;
 
     if (mode === 'car') {
-      this.maxSpeed = useEquippedStats ? this.carBaseStats.maxSpeed : 185;
-      this.accelPower = useEquippedStats ? this.carBaseStats.accelPower : 145;
-      this.brakePower = useEquippedStats ? this.carBaseStats.brakePower : 210;
+      if (this.isDrivingPoliceCruiser) {
+        this.maxSpeed = 212;
+        this.accelPower = 156;
+        this.brakePower = 225;
+      } else {
+        this.maxSpeed = useEquippedStats ? this.carBaseStats.maxSpeed : 185;
+        this.accelPower = useEquippedStats ? this.carBaseStats.accelPower : 145;
+        this.brakePower = useEquippedStats ? this.carBaseStats.brakePower : 210;
+      }
       this.collisionRadius = 1.08;
     } else if (mode === 'motorcycle') {
       this.maxSpeed = useEquippedStats ? this.carBaseStats.maxSpeed : 225;
@@ -10226,6 +11342,12 @@ export class DriftEngine {
     this.isPointerDragging = false;
 
     this.clearFallVisuals(true);
+    this.isDrivingPoliceCruiser = false;
+    this.policeDisguiseActive = false;
+    this.policeDisguiseRemainingSec = 0;
+    this.policeSuspicion = 0;
+    this.policeDisguiseBlown = false;
+    this.policeSuspicionReason = null;
     this.setLocomotionMode('on_foot');
     this.repairVehicle();
     this.nitroAmount = 100;
@@ -10296,6 +11418,14 @@ export class DriftEngine {
   }
 
   public enterLocation(locationId: string) {
+    if (locationId === 'station_bonde_base' || locationId === 'station_bonde_summit') {
+      if (this.isRidingMountainTram) {
+        this.exitMountainTram();
+      } else {
+        this.enterMountainTram();
+      }
+      return;
+    }
     const loc = ACCESSIBLE_LOCATIONS.find((l) => l.id === locationId);
     if (!loc || this.isBusted || this.hasEscaped) return;
     this.standUpFromBench();
@@ -11993,7 +13123,7 @@ export class DriftEngine {
   }
 
   private spawnPoliceSquad() {
-    if (this.heatLevel <= 0) return;
+    if (this.disablePolice || this.heatLevel <= 0) return;
     const copCount = this.difficultyConfig.copCount;
     const patrolOffsets: Array<[number, number, 'ns' | 'ew', 1 | -1]> = [
       [0, -46, 'ns', 1],
@@ -12582,45 +13712,46 @@ export class DriftEngine {
     return { group, rig, leftBrow, rightBrow, mouthMesh, heightCm };
   }
 
-  private buildTrafficCar(bodyHex: number): THREE.Group {
-    const car = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: bodyHex, metalness: 0.45, roughness: 0.35 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.15 });
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.3 });
-
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.58, 4.15), bodyMat);
-    chassis.position.y = 0.5;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.52, 2.05), glassMat);
-    cabin.position.set(0, 0.98, -0.15);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.08, 1.85), bodyMat);
-    roof.position.set(0, 1.26, -0.15);
-
-    const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-    const tlMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 0.08), hlMat);
-    hl.position.set(0, 0.54, 2.08);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 0.08), tlMat);
-    tl.position.set(0, 0.56, -2.08);
-
-    const wheelCoords: Array<[number, number]> = [
-      [-1.02, 1.26],
-      [1.02, 1.26],
-      [-1.02, -1.26],
-      [1.02, -1.26]
+  private buildTrafficCar(bodyHex: number, index = 0): THREE.Group {
+    const categories: Array<Vehicle['category']> = [
+      'taxi',
+      'classic_90s',
+      'bus',
+      'modern_2010s',
+      'taxi',
+      'suv_lifted',
+      'garbage_truck',
+      'fire_truck',
+      'ambulance',
+      'bus',
+      'moving_truck',
+      'heavy_cargo',
+      'monster_truck',
+      'taxi',
+      'jdm',
+      'muscle'
     ];
-    for (const [wx, wz] of wheelCoords) {
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.28, 12), tireMat);
-      tire.rotation.z = Math.PI / 2;
-      tire.position.set(wx, 0.34, wz);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.3, 8), rimMat);
-      hub.rotation.z = Math.PI / 2;
-      hub.position.set(wx, 0.34, wz);
-      car.add(tire, hub);
+    const category = categories[index % categories.length];
+    const colorStr =
+      category === 'taxi'
+        ? '#facc15'
+        : category === 'bus'
+        ? '#2563eb'
+        : '#' + new THREE.Color(bodyHex).getHexString();
+    const maxAniso = this.renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
+    const built = buildCompositeVehicleMesh(
+      {
+        category,
+        color: colorStr,
+        suspensionHeight: 'medium'
+      },
+      maxAniso,
+      true
+    );
+    for (const tex of built.textures) {
+      this.createdTextures.push(tex);
     }
-
-    car.add(chassis, cabin, roof, hl, tl);
-    return car;
+    return built.group;
   }
 
   private spawnWorldNpcs() {
@@ -12928,7 +14059,7 @@ export class DriftEngine {
       for (let i = 0; i < carTargetCount; i++) {
         const route = trafficRoutes[i % trafficRoutes.length];
         const pass = Math.floor(i / trafficRoutes.length);
-        const mesh = this.buildTrafficCar(carPalette[i % carPalette.length]);
+        const mesh = this.buildTrafficCar(carPalette[i % carPalette.length], i);
         const laneOffset = route.dir * 5.6;
         const span = route.max - route.min;
         const progress = (((i * 0.31 + 0.18 + pass * 0.47) % 0.88) + 0.05) * span;
@@ -12953,6 +14084,7 @@ export class DriftEngine {
           x,
           z,
           heading,
+          targetHeading: heading,
           speed: route.speed,
           baseSpeed: route.speed,
           axis: route.axis,
@@ -12960,7 +14092,12 @@ export class DriftEngine {
           minBound: route.min,
           maxBound: route.max,
           dir: route.dir,
-          yieldTimer: 0
+          yieldTimer: 0,
+          pushVelX: 0,
+          pushVelZ: 0,
+          angularVel: 0,
+          impactTilt: 0,
+          honkTimer: 0
         });
       }
     }
@@ -13028,6 +14165,7 @@ export class DriftEngine {
   }
 
   private triggerPedestrianPoliceCall() {
+    if (this.disablePolice) return;
     if (this.heatLevel < 1) {
       this.heatLevel = 1;
     }
@@ -13868,32 +15006,102 @@ export class DriftEngine {
       if (car.yieldTimer > 0) {
         car.yieldTimer = Math.max(0, car.yieldTimer - delta);
       }
+      if (car.honkTimer > 0) {
+        car.honkTimer = Math.max(0, car.honkTimer - delta);
+      }
 
       const fwdX = Math.sin(car.heading);
       const fwdZ = Math.cos(car.heading);
 
-      // Slow down subtly if player is right in front of the NPC lane
+      // 1. Intelligent Car-to-Car spacing / headway check on same lane
+      let carAheadDist = 999;
+      for (let j = 0; j < this.trafficNpcs.length; j++) {
+        if (i === j) continue;
+        const other = this.trafficNpcs[j];
+        if (other.axis !== car.axis || other.dir !== car.dir) continue;
+        const distAlong =
+          car.axis === 'ns'
+            ? (other.z - car.z) * car.dir
+            : (other.x - car.x) * car.dir;
+        const lateralDist =
+          car.axis === 'ns'
+            ? Math.abs(other.x - car.x)
+            : Math.abs(other.z - car.z);
+        if (distAlong > 0 && distAlong < 22 && lateralDist < 3.2) {
+          if (distAlong < carAheadDist) carAheadDist = distAlong;
+        }
+      }
+
+      // 2. Intelligent Pedestrian Crossing Detection
+      let pedAhead = false;
+      if (this.pedestrians && this.pedestrians.length > 0) {
+        for (let p = 0; p < this.pedestrians.length; p++) {
+          const ped = this.pedestrians[p];
+          const pdx = ped.x - car.x;
+          const pdz = ped.z - car.z;
+          const pedFwd = pdx * fwdX + pdz * fwdZ;
+          const pedLat = Math.abs(pdx * fwdZ - pdz * fwdX);
+          if (pedFwd > 0.5 && pedFwd < 12.0 && pedLat < 3.2) {
+            pedAhead = true;
+            if (car.honkTimer <= 0 && pedFwd < 7.0) {
+              audioEngine.playHornSound();
+              car.honkTimer = 5.0;
+            }
+            break;
+          }
+        }
+      }
+
+      // 3. Player in lane detection
       const playerAheadDot = dx * fwdX + dz * fwdZ;
       const lateralOffset = Math.abs(dx * fwdZ - dz * fwdX);
+      const playerAhead = playerAheadDot > 0 && playerAheadDot < 16 && lateralOffset < 3.6;
+
       const shouldYield =
-        car.yieldTimer > 0 || (playerAheadDot > 0 && playerAheadDot < 15 && lateralOffset < 3.4);
+        car.yieldTimer > 0 ||
+        pedAhead ||
+        playerAhead ||
+        carAheadDist < 6.8;
 
-      const desiredSpeed = shouldYield ? 0 : car.baseSpeed;
-      car.speed += (desiredSpeed - car.speed) * Math.min(1, delta * 3.8);
+      const targetSpeed = shouldYield
+        ? 0
+        : carAheadDist < 16
+        ? Math.min(car.baseSpeed * 0.4, 20)
+        : car.baseSpeed;
 
-      car.x += fwdX * (car.speed / 3.6) * delta;
-      car.z += fwdZ * (car.speed / 3.6) * delta;
+      car.speed += (targetSpeed - car.speed) * Math.min(1, delta * (targetSpeed === 0 ? 5.5 : 2.6));
+
+      // 4. Physics Impulse Momentum Integration
+      const physicsFriction = Math.pow(0.06, delta);
+      car.pushVelX *= physicsFriction;
+      car.pushVelZ *= physicsFriction;
+      car.angularVel *= Math.pow(0.04, delta);
+      car.impactTilt *= Math.pow(0.08, delta);
+
+      car.x += (fwdX * (car.speed / 3.6) + car.pushVelX) * delta;
+      car.z += (fwdZ * (car.speed / 3.6) + car.pushVelZ) * delta;
+      car.heading += car.angularVel * delta;
+
+      // When push impulse settles, smoothly re-align to lane heading
+      if (Math.abs(car.pushVelX) < 0.4 && Math.abs(car.pushVelZ) < 0.4) {
+        let diff = car.targetHeading - car.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        car.heading += diff * Math.min(1, delta * 3.6);
+      }
 
       // Turn around cleanly at avenue bounds
       if (car.axis === 'ns') {
         if (car.z > car.maxBound) {
           car.z = car.maxBound;
           car.dir = -1;
+          car.targetHeading = Math.PI;
           car.heading = Math.PI;
           car.x = car.fixedCoord + car.dir * 5.6;
         } else if (car.z < car.minBound) {
           car.z = car.minBound;
           car.dir = 1;
+          car.targetHeading = 0;
           car.heading = 0;
           car.x = car.fixedCoord + car.dir * 5.6;
         }
@@ -13901,11 +15109,13 @@ export class DriftEngine {
         if (car.x > car.maxBound) {
           car.x = car.maxBound;
           car.dir = -1;
+          car.targetHeading = -Math.PI / 2;
           car.heading = -Math.PI / 2;
           car.z = car.fixedCoord - car.dir * 5.6;
         } else if (car.x < car.minBound) {
           car.x = car.minBound;
           car.dir = 1;
+          car.targetHeading = Math.PI / 2;
           car.heading = Math.PI / 2;
           car.z = car.fixedCoord - car.dir * 5.6;
         }
@@ -13928,11 +15138,18 @@ export class DriftEngine {
           const preHitVelX = this.velX;
           const preHitVelZ = this.velZ;
           const overlap = pairHit.overlap + 0.16;
-          this.posX += pairHit.nx * overlap * 0.65;
-          this.posZ += pairHit.nz * overlap * 0.65;
-          car.x -= pairHit.nx * overlap * 0.35;
-          car.z -= pairHit.nz * overlap * 0.35;
-          car.yieldTimer = 2.6;
+          this.posX += pairHit.nx * overlap * 0.55;
+          this.posZ += pairHit.nz * overlap * 0.55;
+
+          // Physics momentum transfer impulse to traffic car
+          const impulse = Math.max(9, preHitSpeedKmh * 0.45);
+          car.pushVelX = -pairHit.nx * impulse;
+          car.pushVelZ = -pairHit.nz * impulse;
+          car.angularVel = (Math.random() - 0.5) * 5.2;
+          car.impactTilt = 0.24;
+          car.yieldTimer = 3.4;
+          car.speed *= 0.15;
+          audioEngine.playImpactSound();
 
           const crashThreshold =
             this.locomotionMode === 'car'
@@ -13951,6 +15168,9 @@ export class DriftEngine {
             this.applyTraitDelta('madness', 1.4);
             this.applyTraitDelta('calm', -0.55);
             this.recentCrashTimer = 4.0;
+            if (this.locomotionMode === 'car' && this.isDrivingPoliceCruiser) {
+              this.addPoliceSuspicion(32, 'Colisão no trânsito');
+            }
           }
 
           if (!this.isFallen && this.locomotionMode === 'on_foot' && Math.abs(car.speed) > 14) {
@@ -13998,11 +15218,17 @@ export class DriftEngine {
       const pitch = -Math.atan2(gyAhead - gyBehind, 4.0);
       car.mesh.position.set(car.x, gy, car.z);
       car.mesh.rotation.y = car.heading;
-      car.mesh.rotation.x = pitch;
+      car.mesh.rotation.x = pitch + car.impactTilt * 0.3;
+      car.mesh.rotation.z = car.impactTilt * 0.6;
     }
   }
 
-  private buildPoliceCar(): { copGroup: THREE.Group; beaconRed: THREE.Mesh; beaconBlue: THREE.Mesh } {
+  private buildPoliceCar(): {
+    copGroup: THREE.Group;
+    beaconRed: THREE.Mesh;
+    beaconBlue: THREE.Mesh;
+    wheels: { fl: THREE.Group; fr: THREE.Group; rl: THREE.Group; rr: THREE.Group };
+  } {
     const cop = new THREE.Group();
 
     const body = new THREE.Mesh(
@@ -14055,7 +15281,12 @@ export class DriftEngine {
     wRR.position.set(1.14, 0.36, -1.35);
     cop.add(wFL, wFR, wRL, wRR);
 
-    return { copGroup: cop, beaconRed, beaconBlue };
+    return {
+      copGroup: cop,
+      beaconRed,
+      beaconBlue,
+      wheels: { fl: wFL, fr: wFR, rl: wRL, rr: wRR }
+    };
   }
 
   private clampToDrivableAtlas(x: number, z: number, radius: number): { x: number; z: number; collided: boolean } {
@@ -14233,6 +15464,9 @@ export class DriftEngine {
           if (dx * dx + dz * dz < hitR * hitR) {
             this.triggerLampKnock(lamp, outX, outZ, impactSpeedMs);
             this.scalePlayerSpeed(0.95);
+            if (this.locomotionMode === 'car' && this.isDrivingPoliceCruiser) {
+              this.addPoliceSuspicion(18, 'Destruição de via pública');
+            }
           }
         }
       }
@@ -14250,6 +15484,9 @@ export class DriftEngine {
           if (dx * dx + dz * dz < hitR * hitR) {
             this.triggerPropKnock(prop, outX, outZ, impactSpeedMs);
             this.scalePlayerSpeed(prop.kind === 'hydrant' ? 0.93 : prop.kind === 'trash_bin' ? 0.97 : 0.99);
+            if (prop.kind === 'hydrant' && this.locomotionMode === 'car' && this.isDrivingPoliceCruiser) {
+              this.addPoliceSuspicion(16, 'Colisão em hidrante');
+            }
           }
         }
       }
@@ -14727,6 +15964,14 @@ export class DriftEngine {
         if (!this.insideLocationId) this.resetCarPosition();
         break;
       case 'KeyE':
+        if (this.isRidingMountainTram) {
+          this.exitMountainTram();
+          break;
+        }
+        if (this.canBoardMountainTram()) {
+          this.enterMountainTram();
+          break;
+        }
         if (this.locomotionMode === 'train_steam' || this.locomotionMode === 'train_electric') {
           if (this.nearbySwitchPrompt) {
             this.toggleNearbyRailroadSwitch();
@@ -14868,10 +16113,11 @@ export class DriftEngine {
     if (!this.isPointerDragging) return;
 
     const deltaX = e.clientX - this.pointerStartX;
-    const threshold = 16;
-    if (Math.abs(deltaX) > threshold) {
-      const clamped = Math.max(-1, Math.min(1, -(deltaX / 110)));
-      this.inputSteer = clamped;
+    const rawNorm = -(deltaX / 110);
+    const clampedRaw = Math.max(-1, Math.min(1, rawNorm));
+    const adjusted = this.applySteeringDeadzone(clampedRaw);
+    if (adjusted !== 0) {
+      this.inputSteer = adjusted;
     } else if (!this.isKeyboardSteer) {
       this.inputSteer = 0;
     }
@@ -14933,10 +16179,11 @@ export class DriftEngine {
     const stickX = gp.axes[0] ?? 0;
     const stickY = gp.axes[1] ?? 0;
 
-    // Steering from left analog stick (deadzone 0.14)
-    if (Math.abs(stickX) > 0.14) {
+    // Steering from left analog stick using configured steering deadzone
+    const stickSteer = this.applySteeringDeadzone(-stickX);
+    if (stickSteer !== 0) {
       // In this engine, negative is right, positive is left
-      this.inputSteer = -stickX;
+      this.inputSteer = stickSteer;
     } else if (!this.isKeyboardSteer && !this.isPointerDragging) {
       const dpadLeft = gp.buttons[14]?.pressed ?? false;
       const dpadRight = gp.buttons[15]?.pressed ?? false;
@@ -15033,10 +16280,20 @@ export class DriftEngine {
     }
   }
 
+  private applySteeringDeadzone(rawInput: number): number {
+    const dz = Math.max(0, Math.min(0.35, this.steeringDeadzone));
+    const mag = Math.abs(rawInput);
+    if (mag <= dz) return 0;
+    const remapped = Math.min(1, (mag - dz) / Math.max(0.05, 1 - dz));
+    return Math.sign(rawInput) * remapped;
+  }
+
   private handleDeviceOrientation = (e: DeviceOrientationEvent) => {
     if (!this.gyroEnabled || e.gamma === null) return;
-    const tilt = Math.max(-45, Math.min(45, e.gamma)) * (this.gyroSensitivity / 45);
-    this.inputSteer = -tilt;
+    const rawTilt = Math.max(-1, Math.min(1, e.gamma / 45));
+    const filteredTilt = this.applySteeringDeadzone(rawTilt);
+    const scaled = Math.max(-1, Math.min(1, filteredTilt * this.gyroSensitivity));
+    this.inputSteer = -scaled;
   };
 
   public setGyroEnabled(enabled: boolean) {
@@ -15044,7 +16301,11 @@ export class DriftEngine {
   }
 
   public setGyroSensitivity(sens: number) {
-    this.gyroSensitivity = sens;
+    this.gyroSensitivity = Number.isFinite(sens) ? Math.max(0.4, Math.min(2.5, sens)) : 1.0;
+  }
+
+  public setSteeringDeadzone(deadzone: number) {
+    this.steeringDeadzone = Number.isFinite(deadzone) ? Math.max(0, Math.min(0.35, deadzone)) : 0.1;
   }
 
   private resetCarPosition() {
@@ -15130,6 +16391,7 @@ export class DriftEngine {
     if (this.activeCutscene) {
       this.updateCutscene(delta);
       this.updateTrains(delta);
+      this.updateMountainTram(delta);
       this.updateRainParticles(delta);
       if (this.keyLight && this.keyLight.castShadow) {
         this.keyLight.position.set(this.camera.position.x + 120, 220, this.camera.position.z + 90);
@@ -15172,6 +16434,7 @@ export class DriftEngine {
     this.updateAnimatedDoorsAndPickups(simDelta, now);
     this.updateTracerBullets(simDelta);
     this.updateTrains(simDelta);
+    this.updateMountainTram(simDelta);
     this.updateWorldNpcs(simDelta);
     this.updateDecorationsAndBenches(simDelta);
     this.updateDebrisParticles(simDelta);
@@ -15180,10 +16443,11 @@ export class DriftEngine {
     this.checkAccessibleLocations(now);
     this.updateZoneAndSoundscape();
     this.updateRainParticles(simDelta);
+    this.updatePoliceDisguise(simDelta);
     this.updatePolicePursuit(simDelta);
     this.updateCareerProgression(simDelta, now);
     this.updateCamera(this.isBusted && this.gameOverReason === 'hp_zero' ? delta * 0.52 : delta);
-    this.updateAudio();
+    this.updateAudio(simDelta);
     this.updateDistanceCullingStep(false);
 
     if (this.keyLight && this.keyLight.castShadow) {
@@ -15357,6 +16621,20 @@ export class DriftEngine {
         };
       }
     }
+    if (!closest && this.canBoardMountainTram()) {
+      const atSummit = this.mountainTramProgress > 0.5;
+      closest = {
+        id: atSummit ? 'station_bonde_summit' : 'station_bonde_base',
+        name: atSummit ? 'Bonde da Serra (Mirante - Descer)' : 'Bonde da Serra (Subir ao Mirante)',
+        subtitle: atSummit ? 'Mirante Panorâmico 82m' : 'Estação Base da Serra',
+        district: 'The Chamed',
+        type: 'building',
+        distance: Math.round(Math.min(
+          Math.hypot(this.posX - this.mountainTramBasePos.x, this.posZ - this.mountainTramBasePos.z),
+          Math.hypot(this.posX - this.mountainTramSummitPos.x, this.posZ - this.mountainTramSummitPos.z)
+        ))
+      };
+    }
     this.nearbyLocation = closest;
   }
 
@@ -15386,6 +16664,7 @@ export class DriftEngine {
     }
 
     this.fallenFromMode = mode;
+    this.fallenFromPoliceCruiser = mode === 'car' && this.isDrivingPoliceCruiser;
     this.fallenVehicleColor = this.carConfig?.color ?? '#dc2626';
     this.fallenVehicleNeon = this.carConfig?.neonColor ?? '#ef4444';
     this.fallenFromLeanTip = !isWallCrash;
@@ -15534,18 +16813,26 @@ export class DriftEngine {
     this.velZ = 0;
 
     this.carGroup.visible = false;
+    if (this.policePlayerGroup) this.policePlayerGroup.visible = false;
     this.motoGroup.visible = false;
     this.bikeGroup.visible = false;
     this.skateGroup.visible = false;
     this.footGroup.visible = true;
 
-    this.droppedCarGroup.visible = mode === 'car';
+    const crashedPolice = mode === 'car' && this.fallenFromPoliceCruiser;
+    this.droppedCarGroup.visible = mode === 'car' && !crashedPolice;
+    if (this.droppedPoliceCarGroup) {
+      this.droppedPoliceCarGroup.visible = crashedPolice;
+    }
     this.droppedMotoGroup.visible = mode === 'motorcycle';
     this.droppedBikeGroup.visible = mode === 'bicycle';
     this.droppedSkateGroup.visible = mode === 'skateboard';
 
     // Immediately place dropped vehicle mesh at impact spot (no 1-frame flicker)
-    if (mode === 'car' && this.droppedCarGroup) {
+    if (crashedPolice && this.droppedPoliceCarGroup) {
+      this.droppedPoliceCarGroup.position.set(this.droppedVehX, this.droppedVehY + 0.04, this.droppedVehZ);
+      this.droppedPoliceCarGroup.rotation.set(0.06, this.droppedVehHeading, 0);
+    } else if (mode === 'car' && this.droppedCarGroup) {
       this.droppedCarGroup.position.set(this.droppedVehX, this.droppedVehY + 0.04, this.droppedVehZ);
       this.droppedCarGroup.rotation.set(0.06, this.droppedVehHeading, 0);
     } else {
@@ -15805,12 +17092,16 @@ export class DriftEngine {
         this.droppedVehVelZ = 0;
       }
       this.droppedVehY = this.getDrivableSurfaceHeight(this.droppedVehX, this.droppedVehZ, this.droppedVehY);
-      if (this.droppedCarGroup) {
-        this.droppedCarGroup.position.set(this.droppedVehX, this.droppedVehY + 0.04, this.droppedVehZ);
-        this.droppedCarGroup.rotation.y = this.droppedVehHeading;
-        this.droppedCarGroup.rotation.z = 0;
+      const activeDroppedCar =
+        this.fallenFromPoliceCruiser && this.droppedPoliceCarGroup
+          ? this.droppedPoliceCarGroup
+          : this.droppedCarGroup;
+      if (activeDroppedCar) {
+        activeDroppedCar.position.set(this.droppedVehX, this.droppedVehY + 0.04, this.droppedVehZ);
+        activeDroppedCar.rotation.y = this.droppedVehHeading;
+        activeDroppedCar.rotation.z = 0;
         const noseImpactTilt = Math.max(0, 0.08 * (this.fallTimer / 2.55));
-        this.droppedCarGroup.rotation.x = noseImpactTilt * Math.sin(this.animClockSec * 8);
+        activeDroppedCar.rotation.x = noseImpactTilt * Math.sin(this.animClockSec * 8);
       }
       if (this.fallTimer > 0.7 && Math.random() < delta * 9) {
         const fwdX = Math.sin(this.droppedVehHeading);
@@ -15857,14 +17148,36 @@ export class DriftEngine {
       const vehHeading = this.droppedVehHeading;
       const vehColor = this.fallenVehicleColor;
       const vehNeon = this.fallenVehicleNeon;
+      const wasPolice = crashedMode === 'car' && this.fallenFromPoliceCruiser;
 
       this.clearFallVisuals(false);
+      this.fallenFromPoliceCruiser = false;
       this.speed = 0;
       this.velX = 0;
       this.velZ = 0;
       if (crashedMode !== 'on_foot') {
-        this.spawnParkedVehicle(crashedMode, vehX, vehY, vehZ, vehHeading, vehColor, vehNeon, 'crash_parked');
+        this.spawnParkedVehicle(
+          crashedMode,
+          vehX,
+          vehY,
+          vehZ,
+          vehHeading,
+          vehColor,
+          vehNeon,
+          wasPolice ? 'police_crash_parked' : 'crash_parked',
+          wasPolice
+            ? {
+                isPoliceCruiser: true,
+                disguiseRemainingSec: this.policeDisguiseRemainingSec,
+                disguiseMaxSec: this.policeDisguiseMaxSec,
+                disguiseBlown: this.policeDisguiseBlown,
+                suspicion: this.policeSuspicion
+              }
+            : undefined
+        );
       }
+      this.isDrivingPoliceCruiser = false;
+      this.policeDisguiseActive = false;
       this.setLocomotionMode('on_foot');
       this.dispatchTelemetry();
     }
@@ -16335,6 +17648,9 @@ export class DriftEngine {
             this.playerHealth = Math.max(0, this.playerHealth - dmg);
             this.crashDamageCooldown = 0.65;
             this.recentCrashTimer = 3.0;
+            if (this.locomotionMode === 'car' && this.isDrivingPoliceCruiser) {
+              this.addPoliceSuspicion(24, 'Colisão violenta com viatura');
+            }
           }
         }
       }
@@ -16509,7 +17825,13 @@ export class DriftEngine {
       if (isCarOrMoto) {
         this.emitTireSmoke();
         if (q === 'ultra') this.emitTireSmoke();
-        audioEngine.updateDriftSound(Math.abs(this.driftAngle));
+        audioEngine.updateDriftSound(Math.abs(this.driftAngle), {
+          speedKmh: Math.abs(this.speed),
+          surface: this.getPhysicsSurface(this.posX, this.posZ),
+          isAirborne: this.isAirborne,
+          steering: this.steerAngle,
+          isHandbrake: this.inputHandbrake
+        });
       } else {
         audioEngine.updateDriftSound(0);
         if (this.locomotionMode === 'skateboard') {
@@ -16533,6 +17855,10 @@ export class DriftEngine {
       this.frontLeftWheel.rotation.y = this.steerAngle;
       this.frontRightWheel.rotation.y = this.steerAngle;
     }
+    if (this.policeWheels.fl && this.policeWheels.fr) {
+      this.policeWheels.fl.rotation.y = this.steerAngle;
+      this.policeWheels.fr.rotation.y = this.steerAngle;
+    }
     if (this.motoFrontFork) {
       this.motoFrontFork.rotation.y = this.steerAngle * 0.7;
     }
@@ -16554,15 +17880,39 @@ export class DriftEngine {
     this.wheelRot += wheelRotDelta;
     const hasSuspVisual = q === 'high' || q === 'ultra';
     if (this.locomotionMode === 'car') {
-      if (this.rearLeftWheel) this.rearLeftWheel.rotation.x += wheelRotDelta;
-      if (this.rearRightWheel) this.rearRightWheel.rotation.x += wheelRotDelta;
-      if (this.frontLeftWheel) this.frontLeftWheel.rotation.x += wheelRotDelta;
-      if (this.frontRightWheel) this.frontRightWheel.rotation.x += wheelRotDelta;
-      this.carGroup.position.y = 0.04 + (hasSuspVisual ? this.suspOffset : 0);
-      this.carGroup.rotation.z =
-        -this.steerAngle * (this.isAirborne ? 0.32 : 0.12) +
-        (hasSuspVisual ? this.bodyRoll + lastFourWheelRoll * 0.65 : q === 'medium' ? this.bodyRoll : 0);
-      this.carGroup.rotation.x = hasSuspVisual ? this.bodyPitch : 0;
+      if (this.isDrivingPoliceCruiser && this.policePlayerGroup) {
+        if (this.policeWheels.rl) this.policeWheels.rl.rotation.x += wheelRotDelta;
+        if (this.policeWheels.rr) this.policeWheels.rr.rotation.x += wheelRotDelta;
+        if (this.policeWheels.fl) this.policeWheels.fl.rotation.x += wheelRotDelta;
+        if (this.policeWheels.fr) this.policeWheels.fr.rotation.x += wheelRotDelta;
+        this.policePlayerGroup.position.y = hasSuspVisual ? this.suspOffset : 0;
+        this.policePlayerGroup.rotation.z =
+          -this.steerAngle * (this.isAirborne ? 0.32 : 0.12) +
+          (hasSuspVisual ? this.bodyRoll + lastFourWheelRoll * 0.65 : q === 'medium' ? this.bodyRoll : 0);
+        this.policePlayerGroup.rotation.x = hasSuspVisual ? this.bodyPitch : 0;
+        if (this.policePlayerBeaconRed && this.policePlayerBeaconBlue) {
+          const flashActive = this.policeDisguiseBlown || this.isNitroActive || (this.isPolicePursuing && !this.policeDisguiseActive);
+          if (flashActive) {
+            this.policePlayerStrobeTimer += delta * 12;
+            const isRed = Math.floor(this.policePlayerStrobeTimer) % 2 === 0;
+            (this.policePlayerBeaconRed.material as THREE.MeshBasicMaterial).color.setHex(isRed ? 0xff2244 : 0x450a0a);
+            (this.policePlayerBeaconBlue.material as THREE.MeshBasicMaterial).color.setHex(!isRed ? 0x38bdf8 : 0x082f49);
+          } else {
+            (this.policePlayerBeaconRed.material as THREE.MeshBasicMaterial).color.setHex(0x450a0a);
+            (this.policePlayerBeaconBlue.material as THREE.MeshBasicMaterial).color.setHex(0x0c4a6e);
+          }
+        }
+      } else {
+        if (this.rearLeftWheel) this.rearLeftWheel.rotation.x += wheelRotDelta;
+        if (this.rearRightWheel) this.rearRightWheel.rotation.x += wheelRotDelta;
+        if (this.frontLeftWheel) this.frontLeftWheel.rotation.x += wheelRotDelta;
+        if (this.frontRightWheel) this.frontRightWheel.rotation.x += wheelRotDelta;
+        this.carGroup.position.y = 0.04 + (hasSuspVisual ? this.suspOffset : 0);
+        this.carGroup.rotation.z =
+          -this.steerAngle * (this.isAirborne ? 0.32 : 0.12) +
+          (hasSuspVisual ? this.bodyRoll + lastFourWheelRoll * 0.65 : q === 'medium' ? this.bodyRoll : 0);
+        this.carGroup.rotation.x = hasSuspVisual ? this.bodyPitch : 0;
+      }
     } else if (this.locomotionMode === 'motorcycle') {
       const wobble = this.leanInstability > 0.55 ? Math.sin(performance.now() * 0.036) * (this.leanInstability - 0.55) * 0.32 : 0;
       const extraLean = -Math.sign(this.steerAngle || 1) * this.leanInstability * 0.44;
@@ -16754,6 +18104,123 @@ export class DriftEngine {
     return a;
   }
 
+  private addPoliceSuspicion(amount: number, reason: string) {
+    if (
+      this.locomotionMode !== 'car' ||
+      !this.isDrivingPoliceCruiser ||
+      !this.policeDisguiseActive ||
+      this.policeDisguiseBlown ||
+      this.isBusted
+    ) {
+      return;
+    }
+    this.policeSuspicion = Math.min(100, Math.max(0, this.policeSuspicion + amount));
+    this.policeSuspicionReason = reason;
+    this.policeSuspicionClearTimer = 2.6;
+    if (this.policeSuspicion >= 100) {
+      this.blowPoliceDisguise(reason);
+    }
+  }
+
+  private blowPoliceDisguise(reason: string) {
+    if (this.policeDisguiseBlown || this.disablePolice) return;
+    this.policeDisguiseActive = false;
+    this.policeDisguiseBlown = true;
+    this.policeSuspicion = 100;
+    this.policeSuspicionReason = reason;
+
+    if (!this.insideLocationId && !this.isBusted) {
+      this.heatLevel = Math.min(5, Math.max(2, this.heatLevel === 0 ? 2 : this.heatLevel + 1));
+      this.isPolicePursuing = true;
+      if (this.policeCars.filter((c) => !c.isDestroyed).length === 0) {
+        this.spawnPoliceSquad();
+      }
+      audioEngine.playPoliceAlertSound();
+    }
+    this.dispatchTelemetry(true);
+  }
+
+  private updatePoliceDisguise(delta: number) {
+    if (
+      this.isBusted ||
+      this.isPaused ||
+      this.insideLocationId ||
+      this.activeBorderPrompt ||
+      this.locomotionMode !== 'car' ||
+      !this.isDrivingPoliceCruiser
+    ) {
+      return;
+    }
+
+    if (!this.policeDisguiseActive || this.policeDisguiseBlown) {
+      return;
+    }
+
+    const playerSpeedAbs = Math.abs(this.speed);
+    this.policeSuspicionClearTimer = Math.max(0, this.policeSuspicionClearTimer - delta);
+
+    let nearCopSees = false;
+    let closestCop = 999;
+    for (let i = 0; i < this.policeCars.length; i++) {
+      const cop = this.policeCars[i];
+      if (cop.isDestroyed) continue;
+      const dist = Math.hypot(this.posX - cop.x, this.posZ - cop.z);
+      if (dist < closestCop) closestCop = dist;
+      if (dist < 65 && !this.checkLineOfSightBlocked(cop.x, cop.z, this.posX, this.posZ)) {
+        nearCopSees = true;
+      }
+    }
+
+    const copObserveMult = nearCopSees ? 1.45 : closestCop < 95 ? 1.15 : 0.85;
+    let strangeDetected = false;
+    let currentReason: string | null = null;
+    let suspicionRate = 0;
+
+    if (this.isDrifting) {
+      strangeDetected = true;
+      currentReason = 'Drift com viatura';
+      suspicionRate += 26 * copObserveMult;
+    }
+
+    if (this.isNitroActive) {
+      strangeDetected = true;
+      currentReason = currentReason ?? 'Turbo / arrancada anômala';
+      suspicionRate += 32 * copObserveMult;
+    } else if (playerSpeedAbs > 125) {
+      strangeDetected = true;
+      const overNorm = Math.min(1.8, (playerSpeedAbs - 125) / 60);
+      currentReason = currentReason ?? 'Alta velocidade suspeita';
+      suspicionRate += (16 + overNorm * 18) * copObserveMult;
+    }
+
+    if (this.isAirborne && this.airTime > 0.35) {
+      strangeDetected = true;
+      currentReason = currentReason ?? 'Manobra aérea perigosa';
+      suspicionRate += 28 * copObserveMult;
+    }
+
+    if (strangeDetected && currentReason) {
+      this.policeSuspicion = Math.min(100, this.policeSuspicion + suspicionRate * delta);
+      this.policeSuspicionReason = currentReason;
+      this.policeSuspicionClearTimer = 2.0;
+    } else if (playerSpeedAbs <= 105 && !this.isAirborne && this.recentCrashTimer <= 0.4) {
+      const coolRate = playerSpeedAbs >= 10 ? 7.5 : 4.2;
+      this.policeSuspicion = Math.max(0, this.policeSuspicion - coolRate * delta);
+      if (this.policeSuspicionClearTimer <= 0 && this.policeSuspicion < 20) {
+        this.policeSuspicionReason = null;
+      }
+    }
+
+    const timerDrainRate = (nearCopSees ? 1.35 : 1.0) + (this.policeSuspicion >= 60 ? 0.45 : 0);
+    this.policeDisguiseRemainingSec = Math.max(0, this.policeDisguiseRemainingSec - delta * timerDrainRate);
+
+    if (this.policeSuspicion >= 100) {
+      this.blowPoliceDisguise(this.policeSuspicionReason || 'Comportamento estranho detectado');
+    } else if (this.policeDisguiseRemainingSec <= 0) {
+      this.blowPoliceDisguise('Viatura confirmada como roubada no rádio');
+    }
+  }
+
   private updatePolicePursuit(delta: number) {
     let closestCopDist = 999;
     let closestActiveCop: typeof this.policeCars[number] | null = null;
@@ -16765,9 +18232,20 @@ export class DriftEngine {
     const rightX = Math.cos(this.heading);
     const rightZ = -Math.sin(this.heading);
     const playerSpeedAbs = Math.abs(this.speed);
+    const isUnderPoliceDisguise =
+      this.locomotionMode === 'car' &&
+      this.isDrivingPoliceCruiser &&
+      this.policeDisguiseActive &&
+      !this.policeDisguiseBlown;
 
-    // Police stay passive until the player accelerates above difficulty threshold
-    if (!this.isPolicePursuing && this.heatLevel > 0 && playerSpeedAbs > this.difficultyConfig.pursuitSpeedTrigger) {
+    // Police stay passive until the player accelerates above difficulty threshold (ignored while disguised or disablePolice)
+    if (
+      !this.disablePolice &&
+      !isUnderPoliceDisguise &&
+      !this.isPolicePursuing &&
+      this.heatLevel > 0 &&
+      playerSpeedAbs > this.difficultyConfig.pursuitSpeedTrigger
+    ) {
       this.isPolicePursuing = true;
       audioEngine.playPoliceAlertSound();
 
@@ -16816,8 +18294,8 @@ export class DriftEngine {
         closestActiveCop = cop;
       }
 
-      // PASSIVE PATROL MODE
-      if (!this.isPolicePursuing) {
+      // PASSIVE PATROL MODE (also used when player is blending in with a stolen police cruiser disguise)
+      if (!this.isPolicePursuing || isUnderPoliceDisguise) {
         (cop.beaconMeshRed.material as THREE.MeshBasicMaterial).color.setHex(0x450a0a);
         (cop.beaconMeshBlue.material as THREE.MeshBasicMaterial).color.setHex(0x0c4a6e);
 
@@ -16875,6 +18353,9 @@ export class DriftEngine {
             this.CAR_HIT_CIRCLES
           );
           if (pairHit.hit) {
+            if (isUnderPoliceDisguise) {
+              this.addPoliceSuspicion(100, 'Colisão contra viatura aliada');
+            }
             if (this.locomotionMode === 'on_foot' && !this.isFallen && Math.abs(cop.speed) > 12) {
               const copSpdMs = Math.abs(cop.speed) / 3.6;
               this.triggerOnFootRagdoll(
@@ -17097,7 +18578,7 @@ export class DriftEngine {
     this.vulnerableTimer = Math.max(0, this.vulnerableTimer - delta);
 
     // Crashing noisily near a patrol unit alerts the police while vulnerable
-    if (this.isFallen && !this.isPolicePursuing && this.heatLevel > 0 && closestCopDist < 95) {
+    if (!this.disablePolice && this.isFallen && !this.isPolicePursuing && this.heatLevel > 0 && closestCopDist < 95) {
       this.isPolicePursuing = true;
       audioEngine.playPoliceAlertSound();
     }
@@ -17137,10 +18618,21 @@ export class DriftEngine {
       if (this.onBustedCallback) this.onBustedCallback('hp_zero');
     }
 
-    this.isHiddenFromCops = this.isPolicePursuing && !anyCopSeesPlayer && activeCops > 0;
+    this.isHiddenFromCops =
+      this.isPolicePursuing && (!anyCopSeesPlayer || isUnderPoliceDisguise) && activeCops > 0;
 
     if (!this.activeBorderPrompt && !this.insideLocationId && this.isPolicePursuing && !this.isBusted) {
-      if (!this.isFallen && (this.isHiddenFromCops || closestCopDist > 52) && playerSpeedAbs > 45) {
+      const disguisedCruisingEscape = isUnderPoliceDisguise && !this.isFallen && playerSpeedAbs > 12;
+      if (disguisedCruisingEscape) {
+        const stealthEscBonus = 1 + (this.careerTraits.stealth / 100) * 0.35;
+        this.escapeProgress = Math.min(
+          100,
+          this.escapeProgress + delta * 24 * Math.max(0.7, this.difficultyConfig.escapeBuildFactor) * stealthEscBonus
+        );
+        if (this.escapeProgress >= 100) {
+          this.completeEscapeWave();
+        }
+      } else if (!this.isFallen && (this.isHiddenFromCops || closestCopDist > 52) && playerSpeedAbs > 45) {
         const baseRate = this.isHiddenFromCops && closestCopDist > 26 ? 20 : 12;
         const stealthEscBonus = 1 + (this.careerTraits.stealth / 100) * 0.32;
         this.escapeProgress = Math.min(
@@ -17161,7 +18653,7 @@ export class DriftEngine {
       const pinRate =
         (this.isFallen ? 2.6 : isVulnerable ? 1.9 : 1.0) * this.difficultyConfig.copPinRate;
 
-      if (closestCopDist < bustRadius && playerSpeedAbs < maxResistSpeed && activeCops > 0) {
+      if (!isUnderPoliceDisguise && closestCopDist < bustRadius && playerSpeedAbs < maxResistSpeed && activeCops > 0) {
         this.pinnedTimer += delta * pinRate;
         if (this.pinnedTimer > 3.5 && !this.isBusted) {
           this.isBusted = true;
@@ -17179,6 +18671,7 @@ export class DriftEngine {
     if (this.sharedCopBeaconLight) {
       if (
         this.isPolicePursuing &&
+        !isUnderPoliceDisguise &&
         this.graphicsQuality !== 'low' &&
         !this.insideLocationId &&
         !this.isBusted &&
@@ -17426,9 +18919,13 @@ export class DriftEngine {
     }
 
     // High Loucura / repeated pedestrian hits attract police pursuit faster
-    if (!this.isPolicePursuing && this.heatLevel > 0 && (this.careerTraits.madness >= 26 || impactSpeedKmh > 55)) {
-      this.isPolicePursuing = true;
-      audioEngine.playPoliceAlertSound();
+    if (!this.disablePolice) {
+      if (this.locomotionMode === 'car' && this.isDrivingPoliceCruiser) {
+        this.addPoliceSuspicion(65, 'Atropelamento em viatura');
+      } else if (!this.isPolicePursuing && this.heatLevel > 0 && (this.careerTraits.madness >= 26 || impactSpeedKmh > 55)) {
+        this.isPolicePursuing = true;
+        audioEngine.playPoliceAlertSound();
+      }
     }
     this.flushCareerTraits();
   }
@@ -17540,6 +19037,7 @@ export class DriftEngine {
     this.inputHandbrake = false;
     this.inputNitro = false;
     audioEngine.updateEngineSound(0, false, false, 'on_foot', this.getSurfaceType(this.posX, this.posZ));
+    audioEngine.updateDriftSound(0);
     audioEngine.updatePoliceSiren(this.heatLevel, 999, false);
     this.dispatchTelemetry();
   }
@@ -17703,17 +19201,85 @@ export class DriftEngine {
     }
   }
 
-  private updateAudio() {
-    if (this.isFallen || this.isBusted) {
-      audioEngine.updateEngineSound(0, false, false, 'on_foot', this.getSurfaceType(this.posX, this.posZ));
+  private updateEngineDrivetrain(delta: number) {
+    if (this.locomotionMode !== 'car' && this.locomotionMode !== 'motorcycle') {
+      this.currentEngineGear = 1;
+      this.currentEngineRpm = 900;
       return;
     }
+
+    const absSpeed = Math.abs(this.speed);
+    const topRef = Math.max(150, this.maxSpeed);
+    const g1End = topRef * 0.22;
+    const g2End = topRef * 0.43;
+    const g3End = topRef * 0.66;
+    const g4End = topRef * 0.86;
+    const g5End = topRef * 1.12;
+
+    let gear = 1;
+    let bandStart = 0;
+    let bandEnd = g1End;
+    if (absSpeed >= g4End) {
+      gear = 5;
+      bandStart = g4End;
+      bandEnd = g5End;
+    } else if (absSpeed >= g3End) {
+      gear = 4;
+      bandStart = g3End;
+      bandEnd = g4End;
+    } else if (absSpeed >= g2End) {
+      gear = 3;
+      bandStart = g2End;
+      bandEnd = g3End;
+    } else if (absSpeed >= g1End) {
+      gear = 2;
+      bandStart = g1End;
+      bandEnd = g2End;
+    }
+
+    const bandProgress = Math.max(0, Math.min(1, (absSpeed - bandStart) / Math.max(8, bandEnd - bandStart)));
+    const baseRpm =
+      gear === 1
+        ? 900 + bandProgress * 6550
+        : 3850 + gear * 260 + bandProgress * (3650 - gear * 180);
+
+    const idleJitter = absSpeed < 4 ? Math.sin(performance.now() * 0.022) * 32 : 0;
+    const loadRpm = this.inputThrottle > 0 ? 340 * this.inputThrottle : 0;
+    const slipRpm = this.isDrifting ? Math.min(820, Math.abs(this.driftAngle) * 1150) : 0;
+    const nitroRpm = this.isNitroActive ? 780 : 0;
+    const airRevRpm = this.isAirborne && this.inputThrottle > 0 ? 540 : 0;
+
+    const targetRpm = Math.max(
+      880,
+      Math.min(8550, baseRpm + idleJitter + loadRpm + slipRpm + nitroRpm + airRevRpm)
+    );
+    this.currentEngineGear = gear;
+    this.currentEngineRpm = THREE.MathUtils.damp(this.currentEngineRpm, targetRpm, 14, Math.max(0.008, delta));
+  }
+
+  private updateAudio(delta = 0.016) {
+    if (this.isFallen || this.isBusted) {
+      audioEngine.updateEngineSound(0, false, false, 'on_foot', this.getSurfaceType(this.posX, this.posZ));
+      audioEngine.updateDriftSound(0);
+      return;
+    }
+    this.updateEngineDrivetrain(delta);
     audioEngine.updateEngineSound(
       Math.abs(this.speed),
       this.inputThrottle > 0,
       this.isNitroActive,
       this.locomotionMode,
-      this.getSurfaceType(this.posX, this.posZ)
+      this.getSurfaceType(this.posX, this.posZ),
+      {
+        rpm: this.currentEngineRpm,
+        gear: this.currentEngineGear,
+        maxSpeedKmh: this.maxSpeed,
+        throttle: this.inputThrottle,
+        brake: this.inputBrake,
+        steering: this.steerAngle,
+        isDrifting: this.isDrifting,
+        isAirborne: this.isAirborne
+      }
     );
   }
 
@@ -17750,7 +19316,13 @@ export class DriftEngine {
       this.activeInventorySlot,
       this.bagUnlocked ? 1 : 0,
       this.ammoCount,
-      this.nearbyPickup?.id ?? ''
+      this.nearbyPickup?.id ?? '',
+      this.isDrivingPoliceCruiser ? 1 : 0,
+      this.policeDisguiseActive ? 1 : 0,
+      this.policeDisguiseBlown ? 1 : 0,
+      Math.ceil(this.policeDisguiseRemainingSec),
+      Math.round(this.policeSuspicion),
+      this.policeSuspicionReason ?? ''
     ].join('|');
 
     if (!force) {
@@ -17764,9 +19336,8 @@ export class DriftEngine {
     this.lastTelemetryStateKey = stateKey;
 
     const playerSpeedAbs = Math.abs(this.speed);
-    const gear =
-      playerSpeedAbs > 220 ? 5 : playerSpeedAbs > 160 ? 4 : playerSpeedAbs > 100 ? 3 : playerSpeedAbs > 40 ? 2 : 1;
-    const rpm = 2000 + (playerSpeedAbs % 55) * 110 + (this.isNitroActive ? 1500 : 0);
+    const gear = this.currentEngineGear;
+    const rpm = Math.round(this.currentEngineRpm);
 
     const activeCopCoords: CopRadarPoint[] = this.policeCars
       .filter((c) => !c.isDestroyed)
@@ -17906,7 +19477,14 @@ export class DriftEngine {
       phoneBattery: Math.round(this.phoneBattery),
       fuelLevel: Math.round(this.fuelLevel),
       inventory: this.getInventorySnapshot(),
-      nearbyPickup: this.nearbyPickup
+      nearbyPickup: this.nearbyPickup,
+      isDrivingPoliceCruiser: this.isDrivingPoliceCruiser,
+      policeDisguiseActive: this.policeDisguiseActive,
+      policeDisguiseRemainingSec: Number(this.policeDisguiseRemainingSec.toFixed(1)),
+      policeDisguiseMaxSec: this.policeDisguiseMaxSec,
+      policeSuspicion: Math.round(this.policeSuspicion),
+      policeDisguiseBlown: this.policeDisguiseBlown,
+      policeSuspicionReason: this.policeSuspicionReason
     });
   }
 
@@ -17971,8 +19549,16 @@ export class DriftEngine {
 
     for (const def of mansionVehiclesDef) {
       let mesh: THREE.Group;
+      const isPlayerGarageCar = def.id === 'player_equipped_garage';
       if (def.mode === 'car') {
-        mesh = this.buildSportsCar(def.color, def.neon, true, false);
+        mesh = this.buildSportsCar(
+          def.color,
+          def.neon,
+          isPlayerGarageCar ? this.carConfig.neonEnabled : true,
+          false,
+          false,
+          isPlayerGarageCar ? extractVehicleVisualSpec(this.carConfig) : undefined
+        );
         mesh.position.y = 0.04;
       } else if (def.mode === 'motorcycle') {
         mesh = this.buildMotorcycle(def.color, def.neon, false);
@@ -18016,6 +19602,57 @@ export class DriftEngine {
     }
   }
 
+  private spawnWorldPoliceCruisers() {
+    if (this.disablePolice) return;
+    const policeSpawns = [
+      { id: 'world_cop_jounnte_hq_1', x: 1612, z: 1048, heading: -Math.PI / 2 },
+      { id: 'world_cop_jounnte_hq_2', x: 1588, z: 1048, heading: Math.PI / 2 },
+      { id: 'world_cop_jounnte_ave', x: 1205, z: 1004, heading: Math.PI / 2 },
+      { id: 'world_cop_chamed_north', x: 244, z: 326, heading: Math.PI / 2 },
+      { id: 'world_cop_chamed_downtown', x: 342, z: 716, heading: -Math.PI / 2 },
+      { id: 'world_cop_laymed_sheriff', x: -1574, z: -832, heading: Math.PI / 2 }
+    ];
+
+    for (const def of policeSpawns) {
+      const safe = this.resolveBuildingCollisions(def.x, def.z, 1.8);
+      const gy = this.getDrivableSurfaceHeight(safe.x, safe.z, 100);
+      const { copGroup, beaconRed, beaconBlue } = this.buildPoliceCar();
+      (beaconRed.material as THREE.MeshBasicMaterial).color.setHex(0x450a0a);
+      (beaconBlue.material as THREE.MeshBasicMaterial).color.setHex(0x0c4a6e);
+
+      const groupWrapper = new THREE.Group();
+      groupWrapper.position.set(safe.x, gy, safe.z);
+      groupWrapper.rotation.y = def.heading;
+      groupWrapper.add(copGroup);
+
+      const ringGeo = new THREE.RingGeometry(1.3, 1.55, 16);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.62
+      });
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = 0.05;
+      groupWrapper.add(ringMesh);
+
+      this.scene.add(groupWrapper);
+      this.parkedVehicles.push({
+        id: def.id,
+        name: 'Viatura Policial · Patrulha',
+        mode: 'car',
+        x: safe.x,
+        y: gy,
+        z: safe.z,
+        heading: def.heading,
+        mesh: groupWrapper,
+        color: '#1e293b',
+        isPoliceCruiser: true
+      });
+    }
+  }
+
   private updateNearbyVehiclePrompts() {
     if (this.locomotionMode !== 'on_foot' || this.isFallen) {
       this.nearbyVehiclePrompt = null;
@@ -18055,7 +19692,7 @@ export class DriftEngine {
       }
     }
 
-    // 1. Check closest parked vehicle
+    // 1. Check closest parked vehicle (including stealable police cruisers)
     let bestParkedDist = 999;
     let bestParked: ParkedVehicleInstance | null = null;
     for (const pv of this.parkedVehicles) {
@@ -18066,7 +19703,20 @@ export class DriftEngine {
       }
     }
 
-    // 2. Check closest civilian traffic car
+    // 2. Check closest active patrolling police cruiser that is slow/stopped enough to hijack
+    let bestActiveCopDist = 999;
+    let bestActiveCopIdx = -1;
+    for (let i = 0; i < this.policeCars.length; i++) {
+      const cop = this.policeCars[i];
+      if (cop.isDestroyed || Math.abs(cop.speed) > 48) continue;
+      const d = Math.hypot(this.posX - cop.x, this.posZ - cop.z);
+      if (d < bestActiveCopDist) {
+        bestActiveCopDist = d;
+        bestActiveCopIdx = i;
+      }
+    }
+
+    // 3. Check closest civilian traffic car
     let bestTrafficDist = 999;
     let bestTrafficIdx = -1;
     for (let i = 0; i < this.trafficNpcs.length; i++) {
@@ -18079,13 +19729,25 @@ export class DriftEngine {
     }
     this.nearbyTrafficIndex = bestTrafficDist < 4.8 ? bestTrafficIdx : -1;
 
-    if (bestParked && bestParkedDist < 4.2) {
+    if (bestParked && bestParkedDist < 4.5 && bestParkedDist <= bestActiveCopDist) {
       this.nearbyVehiclePrompt = {
         id: bestParked.id,
-        name: bestParked.name,
+        name: bestParked.isPoliceCruiser
+          ? bestParked.disguiseBlown
+            ? 'Viatura Policial (Comprometida)'
+            : 'Viatura Policial (Disfarce)'
+          : bestParked.name,
         mode: bestParked.mode,
-        action: 'enter',
+        action: bestParked.isPoliceCruiser && !bestParked.disguiseBlown ? 'steal_police' : 'enter',
         distance: Number(bestParkedDist.toFixed(1))
+      };
+    } else if (bestActiveCopIdx >= 0 && bestActiveCopDist < 5.2) {
+      this.nearbyVehiclePrompt = {
+        id: `active_cop_${bestActiveCopIdx}`,
+        name: 'Viatura Policial em Patrulha',
+        mode: 'car',
+        action: 'steal_police',
+        distance: Number(bestActiveCopDist.toFixed(1))
       };
     } else if (bestTrafficIdx >= 0 && bestTrafficDist < 4.8) {
       this.nearbyVehiclePrompt = {
@@ -18108,13 +19770,22 @@ export class DriftEngine {
     heading: number,
     carColor: string,
     neonColor: string,
-    idPrefix = 'parked'
+    idPrefix = 'parked',
+    policeMeta?: {
+      isPoliceCruiser: boolean;
+      disguiseRemainingSec: number;
+      disguiseMaxSec: number;
+      disguiseBlown: boolean;
+      suspicion: number;
+    }
   ) {
     if (mode === 'on_foot') return;
 
     // Prevent cluttering the world with too many old crash/parked duplicates
-    if (idPrefix === 'crash_parked') {
-      const crashIds = this.parkedVehicles.filter((pv) => pv.id.startsWith('crash_parked_'));
+    if (idPrefix === 'crash_parked' || idPrefix === 'police_crash_parked') {
+      const crashIds = this.parkedVehicles.filter(
+        (pv) => pv.id.startsWith('crash_parked_') || pv.id.startsWith('police_crash_parked_')
+      );
       if (crashIds.length >= 6) {
         const oldest = crashIds[0];
         const idx = this.parkedVehicles.indexOf(oldest);
@@ -18126,8 +19797,18 @@ export class DriftEngine {
     }
 
     const parkedId = `${idPrefix}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const isPolice = Boolean(policeMeta?.isPoliceCruiser && mode === 'car');
     let mesh: THREE.Group;
-    if (mode === 'car') {
+    if (isPolice) {
+      const builtCop = this.buildPoliceCar();
+      (builtCop.beaconRed.material as THREE.MeshBasicMaterial).color.setHex(
+        policeMeta?.disguiseBlown ? 0xff2244 : 0x450a0a
+      );
+      (builtCop.beaconBlue.material as THREE.MeshBasicMaterial).color.setHex(
+        policeMeta?.disguiseBlown ? 0x38bdf8 : 0x0c4a6e
+      );
+      mesh = builtCop.copGroup;
+    } else if (mode === 'car') {
       mesh = this.buildSportsCar(carColor, neonColor, true, false);
       mesh.position.y = 0.04;
     } else if (mode === 'motorcycle') {
@@ -18146,7 +19827,7 @@ export class DriftEngine {
     // Glowing ground ring
     const ringGeo = new THREE.RingGeometry(1.2, 1.45, 16);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: idPrefix === 'crash_parked' ? 0xf59e0b : 0x38bdf8,
+      color: isPolice ? (policeMeta?.disguiseBlown ? 0xef4444 : 0x38bdf8) : idPrefix === 'crash_parked' ? 0xf59e0b : 0x38bdf8,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.55
@@ -18159,14 +19840,15 @@ export class DriftEngine {
     this.scene.add(groupWrapper);
     this.parkedVehicles.push({
       id: parkedId,
-      name: this.getModeDisplayName(mode),
+      name: isPolice ? 'Viatura Policial · Patrulha' : this.getModeDisplayName(mode),
       mode,
       x,
       y,
       z,
       heading,
       mesh: groupWrapper,
-      color: carColor
+      color: isPolice ? '#1e293b' : carColor,
+      ...(policeMeta ?? {})
     });
   }
 
@@ -18206,6 +19888,7 @@ export class DriftEngine {
 
     const carColor = this.carConfig?.color ?? '#dc2626';
     const neonColor = this.carConfig?.neonColor ?? '#ef4444';
+    const wasPolice = this.locomotionMode === 'car' && this.isDrivingPoliceCruiser;
     this.spawnParkedVehicle(
       this.locomotionMode,
       this.posX,
@@ -18214,8 +19897,20 @@ export class DriftEngine {
       this.heading,
       carColor,
       neonColor,
-      'parked'
+      wasPolice ? 'police_parked' : 'parked',
+      wasPolice
+        ? {
+            isPoliceCruiser: true,
+            disguiseRemainingSec: this.policeDisguiseRemainingSec,
+            disguiseMaxSec: this.policeDisguiseMaxSec,
+            disguiseBlown: this.policeDisguiseBlown,
+            suspicion: this.policeSuspicion
+          }
+        : undefined
     );
+
+    this.isDrivingPoliceCruiser = false;
+    this.policeDisguiseActive = false;
 
     // Step player out to the side
     this.posX += Math.cos(this.heading) * 1.6;
@@ -18236,6 +19931,8 @@ export class DriftEngine {
       const isSteam = id === 'train_steam';
       const group = isSteam ? this.trainSteamGroup : this.trainElectricGroup;
       if (!group) return false;
+      this.isDrivingPoliceCruiser = false;
+      this.policeDisguiseActive = false;
       this.posX = group.position.x;
       this.posY = group.position.y;
       this.posZ = group.position.z;
@@ -18259,11 +19956,140 @@ export class DriftEngine {
     this.posY = v.y;
     this.posZ = v.z;
     this.heading = v.heading;
+
+    if (v.isPoliceCruiser && v.mode === 'car') {
+      this.activatePoliceCruiserDisguiseState(v);
+    } else {
+      this.isDrivingPoliceCruiser = false;
+      this.policeDisguiseActive = false;
+      this.policeDisguiseBlown = false;
+      this.policeSuspicion = 0;
+      this.policeSuspicionReason = null;
+    }
+
     this.setLocomotionMode(v.mode);
     this.speed = 0;
     this.syncVelocityFromSpeed();
     audioEngine.playPhoneBeep();
     this.dispatchTelemetry();
+    return true;
+  }
+
+  private activatePoliceCruiserDisguiseState(parked?: ParkedVehicleInstance, initialSuspicionOffset = 0) {
+    this.isDrivingPoliceCruiser = true;
+    if (parked && parked.disguiseRemainingSec !== undefined) {
+      const maxSec = parked.disguiseMaxSec ?? Math.round(32 + (this.careerTraits.stealth / 100) * 14);
+      this.policeDisguiseMaxSec = maxSec;
+      this.policeDisguiseRemainingSec = Math.max(0, parked.disguiseRemainingSec);
+      this.policeDisguiseBlown = Boolean(parked.disguiseBlown || this.policeDisguiseRemainingSec <= 0);
+      this.policeDisguiseActive = !this.policeDisguiseBlown;
+      this.policeSuspicion = Math.min(100, parked.suspicion ?? 0);
+      this.policeSuspicionReason = this.policeDisguiseBlown
+        ? 'Viatura já identificada como roubada'
+        : null;
+      return;
+    }
+
+    const stealthBonusSec = Math.round((this.careerTraits.stealth / 100) * 14);
+    const maxSec = 32 + stealthBonusSec;
+    this.policeDisguiseMaxSec = maxSec;
+    this.policeDisguiseRemainingSec = maxSec;
+    this.policeDisguiseBlown = false;
+    this.policeDisguiseActive = true;
+    this.policeSuspicion = Math.min(85, initialSuspicionOffset);
+    this.policeSuspicionReason = initialSuspicionOffset > 0 ? 'Furto observado à distância' : null;
+    this.policeSuspicionClearTimer = initialSuspicionOffset > 0 ? 2.5 : 0;
+  }
+
+  public stealNearbyPoliceCar(targetId?: string): boolean {
+    if (this.locomotionMode !== 'on_foot' || this.isFallen) return false;
+    const resolvedId = targetId ?? this.nearbyVehiclePrompt?.id;
+    if (!resolvedId) return false;
+
+    if (resolvedId.startsWith('active_cop_')) {
+      const idx = Number(resolvedId.replace('active_cop_', ''));
+      if (!Number.isFinite(idx) || idx < 0 || idx >= this.policeCars.length) return false;
+      const cop = this.policeCars[idx];
+      if (cop.isDestroyed) return false;
+      const d = Math.hypot(this.posX - cop.x, this.posZ - cop.z);
+      if (d > 5.8) return false;
+
+      // Check if another police cruiser witnessed the hijack directly
+      let witnessed = false;
+      for (let j = 0; j < this.policeCars.length; j++) {
+        if (j === idx || this.policeCars[j].isDestroyed) continue;
+        const other = this.policeCars[j];
+        if (
+          Math.hypot(this.posX - other.x, this.posZ - other.z) < 55 &&
+          !this.checkLineOfSightBlocked(other.x, other.z, this.posX, this.posZ)
+        ) {
+          witnessed = true;
+          break;
+        }
+      }
+
+      this.posX = cop.x;
+      this.posY = this.getDrivableSurfaceHeight(cop.x, cop.z, this.posY + 1);
+      this.posZ = cop.z;
+      this.heading = cop.heading;
+      this.speed = Math.max(24, Math.abs(cop.speed));
+
+      // Relocate that cruiser far onto perimeter patrol (it represents the stolen cruiser leaving the NPC slot)
+      const awayAngle = cop.heading + Math.PI;
+      const safeFar = this.resolveBuildingCollisions(
+        this.posX + Math.sin(awayAngle) * 280,
+        this.posZ + Math.cos(awayAngle) * 280,
+        1.8
+      );
+      cop.x = safeFar.x;
+      cop.z = safeFar.z;
+      cop.speed = 38;
+      cop.mesh.position.set(cop.x, this.getTerrainHeight(cop.x, cop.z) + 0.45, cop.z);
+
+      this.activatePoliceCruiserDisguiseState(undefined, witnessed ? 45 : 15);
+      this.setLocomotionMode('car');
+      this.syncVelocityFromSpeed();
+      this.applyTraitDelta('stealth', 2.2);
+      audioEngine.playTacticalReloadSound();
+      this.dispatchTelemetry(true);
+      return true;
+    }
+
+    // Parked stealable police cruiser
+    const idx = this.parkedVehicles.findIndex((v) => v.id === resolvedId && v.isPoliceCruiser);
+    if (idx === -1) return false;
+    const v = this.parkedVehicles[idx];
+    const dist = Math.hypot(this.posX - v.x, this.posZ - v.z);
+    if (dist > 5.5) return false;
+
+    let witnessed = false;
+    for (let j = 0; j < this.policeCars.length; j++) {
+      const other = this.policeCars[j];
+      if (other.isDestroyed) continue;
+      if (
+        Math.hypot(this.posX - other.x, this.posZ - other.z) < 50 &&
+        !this.checkLineOfSightBlocked(other.x, other.z, this.posX, this.posZ)
+      ) {
+        witnessed = true;
+        break;
+      }
+    }
+
+    this.scene.remove(v.mesh);
+    this.parkedVehicles.splice(idx, 1);
+
+    this.posX = v.x;
+    this.posY = v.y;
+    this.posZ = v.z;
+    this.heading = v.heading;
+    this.speed = 0;
+
+    this.activatePoliceCruiserDisguiseState(v, witnessed ? 35 : 0);
+    this.setLocomotionMode('car');
+    this.syncVelocityFromSpeed();
+    this.applyTraitDelta('stealth', 1.8);
+    audioEngine.playTacticalReloadSound();
+    this.dispatchTelemetry(true);
     return true;
   }
 
@@ -18273,6 +20099,12 @@ export class DriftEngine {
     if (idx < 0 || idx >= this.trafficNpcs.length) return false;
 
     const car = this.trafficNpcs[idx];
+    this.isDrivingPoliceCruiser = false;
+    this.policeDisguiseActive = false;
+    this.policeDisguiseBlown = false;
+    this.policeSuspicion = 0;
+    this.policeSuspicionReason = null;
+
     this.posX = car.x;
     this.posY = this.getTerrainHeight(car.x, car.z);
     this.posZ = car.z;
@@ -18285,10 +20117,12 @@ export class DriftEngine {
     car.x = car.fixedCoord + 800 * car.dir;
     car.z = car.fixedCoord + 800 * car.dir;
 
-    // Raise police heat and trigger pursuit siren!
-    this.heatLevel = Math.min(5, this.heatLevel + 1.5);
-    this.isPolicePursuing = true;
-    audioEngine.playPoliceAlertSound();
+    if (!this.disablePolice) {
+      // Raise police heat and trigger pursuit siren!
+      this.heatLevel = Math.min(5, this.heatLevel + 1.5);
+      this.isPolicePursuing = true;
+      audioEngine.playPoliceAlertSound();
+    }
     this.dispatchTelemetry();
     return true;
   }
@@ -18298,7 +20132,9 @@ export class DriftEngine {
       return this.exitCurrentVehicle();
     }
     if (this.nearbyVehiclePrompt) {
-      if (this.nearbyVehiclePrompt.action === 'steal') {
+      if (this.nearbyVehiclePrompt.action === 'steal_police') {
+        return this.stealNearbyPoliceCar(this.nearbyVehiclePrompt.id);
+      } else if (this.nearbyVehiclePrompt.action === 'steal') {
         return this.stealNearbyCivilianCar();
       } else {
         return this.enterParkedVehicle(this.nearbyVehiclePrompt.id);
@@ -18346,6 +20182,7 @@ export class DriftEngine {
         isDrifting: this.isDrifting,
         isNitroActive: this.isNitroActive,
         locomotionMode: this.locomotionMode,
+        isDrivingPoliceCruiser: this.isDrivingPoliceCruiser,
         playerHealth: this.playerHealth,
         heatLevel: this.heatLevel,
         driftScore: this.driftScore,
@@ -18374,6 +20211,7 @@ export class DriftEngine {
     this.photoCamDistance = 7.5;
     this.photoCamFov = 60;
     audioEngine.updateEngineSound(0, false, false, 'on_foot', 'concrete');
+    audioEngine.updateDriftSound(0);
     this.updatePhotoCamera(0);
     this.dispatchTelemetry();
   }
@@ -18481,6 +20319,7 @@ export class DriftEngine {
     this.playerHealth = snap.playerHealth;
     this.heatLevel = snap.heatLevel;
     this.driftScore = snap.driftScore;
+    this.isDrivingPoliceCruiser = Boolean(snap.isDrivingPoliceCruiser && snap.locomotionMode === 'car');
     this.setLocomotionMode(snap.locomotionMode);
     this.isSitting = false;
     this.sittingBench = null;
@@ -18508,16 +20347,26 @@ export class DriftEngine {
     this.playerRoot.rotation.y = snap.heading;
 
     const showFoot = snap.isFallen || snap.locomotionMode === 'on_foot';
-    this.carGroup.visible = !showFoot && snap.locomotionMode === 'car';
+    const isCopSnap = Boolean(snap.isDrivingPoliceCruiser && snap.locomotionMode === 'car');
+    this.carGroup.visible = !showFoot && snap.locomotionMode === 'car' && !isCopSnap;
+    if (this.policePlayerGroup) {
+      this.policePlayerGroup.visible = !showFoot && isCopSnap;
+    }
     this.motoGroup.visible = !showFoot && snap.locomotionMode === 'motorcycle';
     this.bikeGroup.visible = !showFoot && snap.locomotionMode === 'bicycle';
     this.skateGroup.visible = !showFoot && snap.locomotionMode === 'skateboard';
     this.footGroup.visible = showFoot;
 
     if (snap.locomotionMode === 'car') {
-      this.carGroup.rotation.z = snap.bodyRoll;
-      this.carGroup.rotation.x = snap.bodyPitch;
-      this.carGroup.position.y = 0.04 + snap.suspOffset;
+      if (isCopSnap && this.policePlayerGroup) {
+        this.policePlayerGroup.rotation.z = snap.bodyRoll;
+        this.policePlayerGroup.rotation.x = snap.bodyPitch;
+        this.policePlayerGroup.position.y = snap.suspOffset;
+      } else {
+        this.carGroup.rotation.z = snap.bodyRoll;
+        this.carGroup.rotation.x = snap.bodyPitch;
+        this.carGroup.position.y = 0.04 + snap.suspOffset;
+      }
     } else if (snap.locomotionMode === 'motorcycle') {
       this.motoGroup.rotation.z = -snap.steerAngle * 0.85 - snap.driftAngle * 0.35;
       this.motoGroup.rotation.x = snap.bodyPitch;
@@ -18531,6 +20380,14 @@ export class DriftEngine {
       this.frontLeftWheel.rotation.y = snap.steerAngle;
       this.frontRightWheel.rotation.y = snap.steerAngle;
     }
+    if (this.policeWheels.fl && this.policeWheels.fr) {
+      this.policeWheels.fl.rotation.y = snap.steerAngle;
+      this.policeWheels.fr.rotation.y = snap.steerAngle;
+      this.policeWheels.fl.rotation.x = snap.wheelRot;
+      this.policeWheels.fr.rotation.x = snap.wheelRot;
+    }
+    if (this.policeWheels.rl) this.policeWheels.rl.rotation.x = snap.wheelRot;
+    if (this.policeWheels.rr) this.policeWheels.rr.rotation.x = snap.wheelRot;
     if (this.frontLeftWheel) this.frontLeftWheel.rotation.x = snap.wheelRot;
     if (this.frontRightWheel) this.frontRightWheel.rotation.x = snap.wheelRot;
     if (this.rearLeftWheel) this.rearLeftWheel.rotation.x = snap.wheelRot;
@@ -18668,8 +20525,12 @@ export class DriftEngine {
     this.playerRoot.position.set(carX, carY, carZ);
     this.playerRoot.rotation.set(0, anchorH + 0.14, 0);
 
-    // 1. Player stand-in articulated actor
-    const playerMesh = this.buildArticulatedPlayerMesh(this.carConfig.color, false);
+    // 1. Lead articulated actor (either named Story Cast character or Player Avatar)
+    const leadStoryProfile =
+      script.playerRole && script.playerRole !== 'player'
+        ? STORY_CAST_BY_ID[script.playerRole as StoryCharacterId]?.appearance
+        : undefined;
+    const playerMesh = this.buildArticulatedPlayerMesh(this.carConfig.color, false, leadStoryProfile);
     const pActorX = anchorX - rightX * 0.35 + fwdX * 0.7;
     const pActorZ = anchorZ - rightZ * 0.35 + fwdZ * 0.7;
     const pActorY = this.getSidewalkAwareGroundY(pActorX, pActorZ);
@@ -18694,7 +20555,7 @@ export class DriftEngine {
       vz: 0
     });
 
-    // 2. Companion articulated actor
+    // 2. Companion / Extra articulated actors (uses full STORY_CAST_BY_ID profiles for Miguel, Luca, Alan, Helena, Vargas)
     const buildCastMember = (
       castRole: string,
       actorRole: 'companion' | 'extra',
@@ -18702,58 +20563,55 @@ export class DriftEngine {
       offsetFwd: number,
       idx: number
     ) => {
-      let shirtHex = 0x3b82f6;
-      let pantsHex = 0x1e293b;
-      let hairHex = 0x18181b;
-      let skinHex = 0xe0ac69;
-      let bodyType: PedestrianBodyType = 'medio';
-      let castHeightScale = 1.0;
+      const storyChar = STORY_CAST_BY_ID[castRole as StoryCharacterId];
+      let built: { group: THREE.Group; rig: ArticulatedRig };
 
-      if (castRole === 'luca') {
-        shirtHex = 0xdc2626;
-        pantsHex = 0x09090b;
-        hairHex = 0x111827;
-        skinHex = 0xe0ac69;
-        bodyType = 'atletico';
-        castHeightScale = 0.99;
-      } else if (castRole === 'miguel') {
-        shirtHex = 0x2563eb;
-        pantsHex = 0x1e293b;
-        hairHex = 0x451a03;
-        skinHex = 0xc68642;
-        bodyType = 'musculoso';
-        castHeightScale = 1.08;
-      } else if (castRole === 'cop') {
-        shirtHex = 0x1e3a8a;
-        pantsHex = 0x0f172a;
-        hairHex = 0x18181b;
-        skinHex = 0xd49a6a;
-        bodyType = 'robusto';
-        castHeightScale = 1.04;
-      } else if (castRole === 'contractor') {
-        shirtHex = 0xd97706;
-        pantsHex = 0x18181b;
-        hairHex = 0x3f2e21;
-        skinHex = 0xf1c27d;
-        bodyType = 'magro';
-        castHeightScale = 0.92;
-      } else if (castRole === 'tourist') {
-        shirtHex = 0x10b981;
-        pantsHex = 0xd6d3d1;
-        hairHex = 0xca8a04;
-        skinHex = 0xf8d9b6;
-        bodyType = 'gordo';
-        castHeightScale = 0.94;
+      if (storyChar) {
+        built = this.buildArticulatedPlayerMesh(
+          storyChar.appearance.accentColor ?? this.carConfig.color,
+          false,
+          storyChar.appearance
+        );
       } else {
-        shirtHex = 0x06b6d4;
-        pantsHex = 0x334155;
-        hairHex = 0x292524;
-        skinHex = 0xc68642;
-        bodyType = 'medio';
-        castHeightScale = 1.01;
+        let shirtHex = 0x3b82f6;
+        let pantsHex = 0x1e293b;
+        let hairHex = 0x18181b;
+        let skinHex = 0xe0ac69;
+        let bodyType: PedestrianBodyType = 'medio';
+        let castHeightScale = 1.0;
+
+        if (castRole === 'cop') {
+          shirtHex = 0x1e3a8a;
+          pantsHex = 0x0f172a;
+          hairHex = 0x18181b;
+          skinHex = 0xd49a6a;
+          bodyType = 'robusto';
+          castHeightScale = 1.04;
+        } else if (castRole === 'contractor') {
+          shirtHex = 0xd97706;
+          pantsHex = 0x18181b;
+          hairHex = 0x3f2e21;
+          skinHex = 0xf1c27d;
+          bodyType = 'magro';
+          castHeightScale = 0.92;
+        } else if (castRole === 'tourist') {
+          shirtHex = 0x10b981;
+          pantsHex = 0xd6d3d1;
+          hairHex = 0xca8a04;
+          skinHex = 0xf8d9b6;
+          bodyType = 'gordo';
+          castHeightScale = 0.94;
+        } else {
+          shirtHex = 0x06b6d4;
+          pantsHex = 0x334155;
+          hairHex = 0x292524;
+          skinHex = 0xc68642;
+          bodyType = 'medio';
+          castHeightScale = 1.01;
+        }
+        built = this.buildPedestrianNpc(shirtHex, pantsHex, hairHex, skinHex, bodyType, idx, castHeightScale);
       }
 
-      const built = this.buildPedestrianNpc(shirtHex, pantsHex, hairHex, skinHex, bodyType, idx, castHeightScale);
       const ax = anchorX + rightX * offsetRight + fwdX * offsetFwd;
       const az = anchorZ + rightZ * offsetRight + fwdZ * offsetFwd;
       const ay = this.getSidewalkAwareGroundY(ax, az);
@@ -18787,10 +20645,12 @@ export class DriftEngine {
       buildCastMember(script.extraNpcRole, 'extra', 3.1, 1.35, 3);
     }
 
-    // Spawn parked police cruiser prop when a cop or police strobe beat is part of the scene
+    // Spawn parked police cruiser prop when Vargas, a cop, or police strobe beat is part of the scene
     const needsCopProp =
       script.companionRole === 'cop' ||
+      script.companionRole === 'vargas' ||
       script.extraNpcRole === 'cop' ||
+      script.extraNpcRole === 'vargas' ||
       script.beats.some((b) => b.flashPolice);
     if (needsCopProp) {
       const { copGroup, beaconRed, beaconBlue } = this.buildPoliceCar();
@@ -19519,8 +21379,12 @@ export class DriftEngine {
       });
     }
 
-    if (!this.hasSilencer && !isMelee && this.heatLevel > 0) {
-      this.isPolicePursuing = true;
+    if (!this.disablePolice) {
+      if (this.locomotionMode === 'car' && this.isDrivingPoliceCruiser) {
+        this.addPoliceSuspicion(this.hasSilencer ? 38 : 85, 'Disparo dentro da viatura');
+      } else if (!this.hasSilencer && !isMelee && this.heatLevel > 0) {
+        this.isPolicePursuing = true;
+      }
     }
     this.dispatchTelemetry(true);
     return true;

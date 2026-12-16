@@ -13,6 +13,7 @@ import {
   CameraMode,
   GameLanguage,
   GraphicsQuality,
+  HudButtonScales,
   HudStyleId,
   ManualHudConfig,
   PlayerProfile
@@ -21,6 +22,7 @@ import { GameTelemetry } from '../game/threeEngine';
 import { DEFAULT_MANUAL_HUD, HUD_STYLES } from '../data/gameData';
 import { detectDeviceGraphicsCapability } from '../utils/deviceCapabilities';
 import { ManualHudEditor } from './ManualHudEditor';
+import { HudButtonSizeEditor } from './HudButtonSizeEditor';
 import {
   LANGUAGE_OPTIONS,
   normalizeLanguage,
@@ -36,6 +38,7 @@ interface PauseMenuModalProps {
   onSelectCameraMode: (mode: CameraMode) => void;
   onSelectHudStyle: (hudStyle: HudStyleId) => void;
   onUpdateManualHud?: (manualHud: ManualHudConfig) => void;
+  onUpdateHudButtonScales?: (scales: HudButtonScales) => void;
   onSelectGraphicsQuality: (quality: GraphicsQuality) => void;
   onSelectLanguage?: (language: GameLanguage) => void;
 }
@@ -48,6 +51,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   onSelectCameraMode,
   onSelectHudStyle,
   onUpdateManualHud,
+  onUpdateHudButtonScales,
   onSelectGraphicsQuality,
   onSelectLanguage
 }) => {
@@ -209,7 +213,15 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
           </div>
 
           {currentHud === 'manual' && onUpdateManualHud && (
-            <ManualHudEditor config={manualConfig} onChange={onUpdateManualHud} />
+            <ManualHudEditor config={manualConfig} onChange={onUpdateManualHud} language={lang} />
+          )}
+
+          {onUpdateHudButtonScales && (
+            <HudButtonSizeEditor
+              scales={profile.hudButtonScales}
+              onChange={onUpdateHudButtonScales}
+              language={lang}
+            />
           )}
         </section>
 

@@ -19,13 +19,16 @@ import {
   CoopAlertState,
   GraphicsQuality,
   ManualHudConfig,
+  HudButtonScales,
   CareerTraits,
   CareerBehaviorStats,
   StoryChapterModel,
   CareerChapterModel,
   CutsceneMode,
   CutsceneScript,
-  GameLanguage
+  GameLanguage,
+  CharacterProfileConfig,
+  EasterEggId
 } from '../types/game';
 import {
   THEME_MUSIC_URL,
@@ -34,6 +37,8 @@ import {
   GPS_WAYPOINTS,
   DEFAULT_CAREER_TRAITS,
   DEFAULT_CAREER_BEHAVIOR,
+  DEFAULT_CHARACTER,
+  STORY_CAST_BY_ID,
   createDefaultInventorySlots
 } from '../data/gameData';
 import { buildChapterCutscene } from '../data/cutscenes';
@@ -45,6 +50,7 @@ import {
   localizeStoryChapter,
   localizeCareerChapter
 } from '../i18n/translations';
+import { ensureDailyMissions, getLocalizedMissionCopy } from '../utils/dailyMissions';
 
 interface GamePlayScreenProps {
   vehicle: Vehicle;
@@ -55,6 +61,9 @@ interface GamePlayScreenProps {
   worldTime?: 'day' | 'afternoon' | 'night' | 'dawn' | 'dynamic';
   worldWeather?: 'sunny' | 'rain' | 'fog' | 'dynamic';
   isTutorial?: boolean;
+  isTrainingFree?: boolean;
+  disablePolice?: boolean;
+  isCareer?: boolean;
   multiplayerCode?: string;
   multiplayerMode?: ServerModeId;
   multiplayerServerName?: string;
@@ -78,6 +87,7 @@ interface GamePlayScreenProps {
   onAdjustCashRep?: (cashDelta: number, repDelta: number) => void;
   onSelectHudStyle?: (hudStyle: HudStyleId) => void;
   onUpdateManualHud?: (manualHud: ManualHudConfig) => void;
+  onUpdateHudButtonScales?: (scales: HudButtonScales) => void;
   onSelectGraphicsQuality?: (quality: GraphicsQuality) => void;
   onSelectLanguage?: (language: GameLanguage) => void;
   onUpdateCareerProgression?: (traits: CareerTraits, behavior: CareerBehaviorStats) => void;
@@ -85,6 +95,8 @@ interface GamePlayScreenProps {
   activeCareerChapter?: CareerChapterModel | null;
   cutscenePreviewOnly?: { mode: CutsceneMode; chapterId: number } | null;
   onChapterCompleted?: (mode: CutsceneMode, chapterId: number) => void;
+  onUpdateDailyMissionProgress?: (progressById: Record<string, number>) => void;
+  onDiscoverEasterEgg?: (eggId: EasterEggId) => boolean;
 }
 
 export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
@@ -95,6 +107,9 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
   worldTime,
   worldWeather,
   isTutorial = false,
+  isTrainingFree = false,
+  disablePolice = false,
+  isCareer = false,
   multiplayerCode,
   multiplayerMode = 'free_roam',
   multiplayerServerName,
@@ -112,13 +127,15 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
   onAdjustCashRep,
   onSelectHudStyle,
   onUpdateManualHud,
+  onUpdateHudButtonScales,
   onSelectGraphicsQuality,
   onSelectLanguage,
   onUpdateCareerProgression,
   activeStoryChapter = null,
   activeCareerChapter = null,
   cutscenePreviewOnly = null,
-  onChapterCompleted
+  onChapterCompleted,
+  onUpdateDailyMissionProgress
 }) => {
   const lang = normalizeLanguage(profile.language);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -133,8 +150,26 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
   const initialCareerBehaviorRef = useRef<CareerBehaviorStats>(profile.careerBehavior ?? DEFAULT_CAREER_BEHAVIOR);
   const initialVehicleRef = useRef<Vehicle>(vehicle);
   const initialControlsModeRef = useRef(profile.controlsMode);
+  const initialGyroSensRef = useRef(profile.gyroSensitivity ?? 1.0);
+  const initialSteeringDeadzoneRef = useRef(profile.steeringDeadzone ?? 0.1);
   const initialDifficultyRef = useRef(profile.difficulty ?? 'amador');
-  const initialCharacterRef = useRef(profile.character);
+  const storyModeChapterId =
+    cutscenePreviewOnly?.mode === 'story'
+      ? cutscenePreviewOnly.chapterId
+      : activeStoryChapter?.id ?? null;
+  const isCareerSession =
+    Boolean(isCareer || activeCareerChapter || cutscenePreviewOnly?.mode === 'career');
+  const resolvedCharacter: CharacterProfileConfig =
+    storyModeChapterId !== null
+      ? STORY_CAST_BY_ID[
+          storyModeChapterId === 2 || storyModeChapterId === 4 ? 'luca' : 'miguel'
+        ].appearance
+      : isCareerSession
+      ? profile.character ?? DEFAULT_CHARACTER
+      : STORY_CAST_BY_ID[profile.freeRoamCharacterId ?? 'miguel'].appearance;
+  const resolvedNoPolice = Boolean(isTutorial || isTrainingFree || disablePolice);
+  const initialCharacterRef = useRef<CharacterProfileConfig>(resolvedCharacter);
+  initialCharacterRef.current = resolvedCharacter;
   const initialWorldTimeRef = useRef(worldTime);
   const initialWorldWeatherRef = useRef(worldWeather);
   const tutorialIntroPlayedRef = useRef<boolean>(false);
@@ -154,6 +189,8 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
   onChapterCompletedRef.current = onChapterCompleted;
   const onExitRef = useRef(onExit);
   onExitRef.current = onExit;
+  const onUpdateDailyMissionProgressRef = useRef(onUpdateDailyMissionProgress);
+  onUpdateDailyMissionProgressRef.current = onUpdateDailyMissionProgress;
   const profileRef = useRef(profile);
   profileRef.current = profile;
   const activeStoryChapterRef = useRef(activeStoryChapter);
@@ -163,6 +200,31 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
   const cutscenePreviewOnlyRef = useRef(cutscenePreviewOnly);
   cutscenePreviewOnlyRef.current = cutscenePreviewOnly;
   const chapterCompletedSentRef = useRef<boolean>(false);
+
+  // Daily Mission session accumulators
+  const initialDailyState = ensureDailyMissions(profile.dailyMissions, profile.repLevel);
+  const missionStartProgressRef = useRef<Record<string, number>>(
+    Object.fromEntries(initialDailyState.missions.map((m) => [m.id, m.progress]))
+  );
+  const lastSyncedMissionProgressRef = useRef<Record<string, number>>(
+    Object.fromEntries(initialDailyState.missions.map((m) => [m.id, m.progress]))
+  );
+  const notifiedMissionIdsRef = useRef<Set<string>>(
+    new Set(initialDailyState.missions.filter((m) => m.completed).map((m) => m.id))
+  );
+  const prevDriftScoreRef = useRef<number>(0);
+  const prevEscapesRef = useRef<number>(0);
+  const prevCopsRef = useRef<number>(0);
+  const prevDemolishRef = useRef<number>(0);
+  const lastNitroTickRef = useRef<number | null>(null);
+  const lastMissionSyncTimeRef = useRef<number>(0);
+  const sessionDriftByMapRef = useRef<Record<string, number>>({});
+  const sessionEscapesByMapRef = useRef<Record<string, number>>({});
+  const sessionCopsByMapRef = useRef<Record<string, number>>({});
+  const sessionDemolishByMapRef = useRef<Record<string, number>>({});
+  const sessionNitroByMapRef = useRef<Record<string, number>>({});
+  const sessionMaxSpeedByMapRef = useRef<Record<string, number>>({});
+  const sessionInteriorsByMapRef = useRef<Record<string, Set<string>>>({});
   const maxSpeedReachedRef = useRef<number>(0);
   const visitedMansionInRunRef = useRef<boolean>(false);
   const [chapterDoneUi, setChapterDoneUi] = useState<boolean>(false);
@@ -202,10 +264,10 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
     isDrifting: false,
     nitroAmount: 100,
     isNitroActive: false,
-    heatLevel: isTutorial ? 0 : initialHeat,
+    heatLevel: resolvedNoPolice ? 0 : initialHeat,
     isPolicePursuing: false,
     escapeProgress: 0,
-    copCount: isTutorial ? 0 : initialHeat,
+    copCount: resolvedNoPolice ? 0 : initialHeat,
     copsDestroyed: 0,
     escapesCompleted: 0,
     isBusted: false,
@@ -263,7 +325,14 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
       hasExtendedMag: false,
       flashlightOn: true
     },
-    nearbyPickup: null
+    nearbyPickup: null,
+    isDrivingPoliceCruiser: false,
+    policeDisguiseActive: false,
+    policeDisguiseRemainingSec: 0,
+    policeDisguiseMaxSec: 32,
+    policeSuspicion: 0,
+    policeDisguiseBlown: false,
+    policeSuspicionReason: null
   });
 
   const latestTelemetryRef = useRef<GameTelemetry>(telemetry);
@@ -327,8 +396,11 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
     const engine = new DriftEngine(containerRef.current, initialVehicleRef.current, {
       mapId: initialMapIdRef.current,
       locomotionMode: initialLocomotionRef.current,
-      initialHeat: isTutorial ? 0 : initialHeat,
+      initialHeat: resolvedNoPolice ? 0 : initialHeat,
+      disablePolice: resolvedNoPolice,
       gyroEnabled: initialControlsModeRef.current === 'gyro',
+      gyroSensitivity: initialGyroSensRef.current,
+      steeringDeadzone: initialSteeringDeadzoneRef.current,
       graphicsQuality: initialGraphicsQualityRef.current,
       difficulty: initialDifficultyRef.current,
       character: initialCharacterRef.current,
@@ -425,11 +497,30 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
       engine.destroy();
       engineRef.current = null;
     };
-  }, [vehicle.id, initialHeat, isTutorial, multiplayerCode, allowDerailment]);
+  }, [
+    vehicle.id,
+    initialHeat,
+    isTutorial,
+    isTrainingFree,
+    disablePolice,
+    isCareerSession,
+    storyModeChapterId,
+    profile.freeRoamCharacterId,
+    multiplayerCode,
+    allowDerailment
+  ]);
 
   useEffect(() => {
     engineRef.current?.setGyroEnabled(profile.controlsMode === 'gyro');
   }, [profile.controlsMode]);
+
+  useEffect(() => {
+    engineRef.current?.setGyroSensitivity(profile.gyroSensitivity ?? 1.0);
+  }, [profile.gyroSensitivity]);
+
+  useEffect(() => {
+    engineRef.current?.setSteeringDeadzone(profile.steeringDeadzone ?? 0.1);
+  }, [profile.steeringDeadzone]);
 
   useEffect(() => {
     engineRef.current?.setLanguage?.(normalizeLanguage(profile.language));
@@ -856,6 +947,144 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
     telemetry.playerZ
   ]);
 
+  // Track live Daily Mission progress across all objective types
+  useEffect(() => {
+    if (hasCutscenePreview || isCutsceneActive) {
+      lastNitroTickRef.current = null;
+      return;
+    }
+
+    const activeMap = telemetry.mapId;
+    const now = performance.now();
+
+    // Accumulate deltas safely so border crossings credit the right territory
+    if (telemetry.driftScore >= prevDriftScoreRef.current) {
+      const d = telemetry.driftScore - prevDriftScoreRef.current;
+      if (d > 0) {
+        sessionDriftByMapRef.current[activeMap] = (sessionDriftByMapRef.current[activeMap] ?? 0) + d;
+        sessionDriftByMapRef.current.any = (sessionDriftByMapRef.current.any ?? 0) + d;
+      }
+    }
+    prevDriftScoreRef.current = telemetry.driftScore;
+
+    if (telemetry.escapesCompleted > prevEscapesRef.current) {
+      const d = telemetry.escapesCompleted - prevEscapesRef.current;
+      sessionEscapesByMapRef.current[activeMap] = (sessionEscapesByMapRef.current[activeMap] ?? 0) + d;
+      sessionEscapesByMapRef.current.any = (sessionEscapesByMapRef.current.any ?? 0) + d;
+    }
+    prevEscapesRef.current = telemetry.escapesCompleted;
+
+    if (telemetry.copsDestroyed > prevCopsRef.current) {
+      const d = telemetry.copsDestroyed - prevCopsRef.current;
+      sessionCopsByMapRef.current[activeMap] = (sessionCopsByMapRef.current[activeMap] ?? 0) + d;
+      sessionCopsByMapRef.current.any = (sessionCopsByMapRef.current.any ?? 0) + d;
+    }
+    prevCopsRef.current = telemetry.copsDestroyed;
+
+    if (telemetry.destroyedBuildingCount > prevDemolishRef.current) {
+      const d = telemetry.destroyedBuildingCount - prevDemolishRef.current;
+      sessionDemolishByMapRef.current[activeMap] = (sessionDemolishByMapRef.current[activeMap] ?? 0) + d;
+      sessionDemolishByMapRef.current.any = (sessionDemolishByMapRef.current.any ?? 0) + d;
+    }
+    prevDemolishRef.current = telemetry.destroyedBuildingCount;
+
+    const absSpeed = Math.round(Math.abs(telemetry.speed));
+    if (absSpeed > (sessionMaxSpeedByMapRef.current[activeMap] ?? 0)) {
+      sessionMaxSpeedByMapRef.current[activeMap] = absSpeed;
+    }
+    if (absSpeed > (sessionMaxSpeedByMapRef.current.any ?? 0)) {
+      sessionMaxSpeedByMapRef.current.any = absSpeed;
+    }
+
+    if (telemetry.insideLocationId) {
+      if (!sessionInteriorsByMapRef.current[activeMap]) {
+        sessionInteriorsByMapRef.current[activeMap] = new Set();
+      }
+      if (!sessionInteriorsByMapRef.current.any) {
+        sessionInteriorsByMapRef.current.any = new Set();
+      }
+      sessionInteriorsByMapRef.current[activeMap].add(telemetry.insideLocationId);
+      sessionInteriorsByMapRef.current.any.add(telemetry.insideLocationId);
+    }
+
+    if (telemetry.isNitroActive && !telemetry.isPaused && !telemetry.isBusted) {
+      if (lastNitroTickRef.current !== null) {
+        const dtSec = Math.min(0.5, Math.max(0, (now - lastNitroTickRef.current) / 1000));
+        sessionNitroByMapRef.current[activeMap] = (sessionNitroByMapRef.current[activeMap] ?? 0) + dtSec;
+        sessionNitroByMapRef.current.any = (sessionNitroByMapRef.current.any ?? 0) + dtSec;
+      }
+      lastNitroTickRef.current = now;
+    } else {
+      lastNitroTickRef.current = null;
+    }
+
+    if (now - lastMissionSyncTimeRef.current < 550) return;
+    lastMissionSyncTimeRef.current = now;
+
+    const dailyState = ensureDailyMissions(profileRef.current.dailyMissions, profileRef.current.repLevel);
+    const updates: Record<string, number> = {};
+    let hasUpdates = false;
+
+    for (const mission of dailyState.missions) {
+      if (mission.completed) continue;
+      if (missionStartProgressRef.current[mission.id] === undefined) {
+        missionStartProgressRef.current[mission.id] = mission.progress;
+      }
+      const base = missionStartProgressRef.current[mission.id];
+      const mapKey = mission.mapId;
+      let nextProgress = base;
+
+      if (mission.objectiveType === 'drift') {
+        nextProgress = base + Math.floor(sessionDriftByMapRef.current[mapKey] ?? 0);
+      } else if (mission.objectiveType === 'speed') {
+        nextProgress = Math.max(base, sessionMaxSpeedByMapRef.current[mapKey] ?? 0);
+      } else if (mission.objectiveType === 'escape') {
+        nextProgress = base + (sessionEscapesByMapRef.current[mapKey] ?? 0);
+      } else if (mission.objectiveType === 'cops') {
+        nextProgress = base + (sessionCopsByMapRef.current[mapKey] ?? 0);
+      } else if (mission.objectiveType === 'demolish') {
+        nextProgress = base + (sessionDemolishByMapRef.current[mapKey] ?? 0);
+      } else if (mission.objectiveType === 'nitro_drift') {
+        nextProgress = base + Math.floor(sessionNitroByMapRef.current[mapKey] ?? 0);
+      } else if (mission.objectiveType === 'interiors') {
+        nextProgress = base + (sessionInteriorsByMapRef.current[mapKey]?.size ?? 0);
+      }
+
+      const clamped = Math.min(mission.targetValue, Math.max(mission.progress, nextProgress));
+      const lastSynced = lastSyncedMissionProgressRef.current[mission.id] ?? mission.progress;
+      if (clamped > lastSynced) {
+        lastSyncedMissionProgressRef.current[mission.id] = clamped;
+        updates[mission.id] = clamped;
+        hasUpdates = true;
+
+        if (clamped >= mission.targetValue && !notifiedMissionIdsRef.current.has(mission.id)) {
+          notifiedMissionIdsRef.current.add(mission.id);
+          audioEngine.playPickupSound();
+          const missionTitle = getLocalizedMissionCopy(mission, lang).title;
+          setOnlineBanner(t(lang, 'missions.hudCompleted', { title: missionTitle }));
+        }
+      }
+    }
+
+    if (hasUpdates) {
+      onUpdateDailyMissionProgressRef.current?.(updates);
+    }
+  }, [
+    hasCutscenePreview,
+    isCutsceneActive,
+    lang,
+    telemetry.mapId,
+    telemetry.driftScore,
+    telemetry.escapesCompleted,
+    telemetry.copsDestroyed,
+    telemetry.destroyedBuildingCount,
+    telemetry.speed,
+    telemetry.insideLocationId,
+    telemetry.isNitroActive,
+    telemetry.isPaused,
+    telemetry.isBusted
+  ]);
+
   const handleFinishTutorial = useCallback(async () => {
     if (tutorialOutroPlayedRef.current) {
       onCompleteTutorial?.();
@@ -1015,6 +1244,7 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
           onRestart={handleRestartOrRespawn}
           controlsMode={profile.controlsMode}
           isTutorial={isTutorial}
+          isTrainingFree={isTrainingFree}
           tutorialState={tutorialState}
           onPurchasePhoneItem={onPurchasePhoneItem}
           onPayToll={onPayToll}
@@ -1025,6 +1255,7 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
           onEnterLocation={(locId) => onLocationVisited?.(locId)}
           onSelectHudStyle={onSelectHudStyle}
           onUpdateManualHud={onUpdateManualHud}
+          onUpdateHudButtonScales={onUpdateHudButtonScales}
           onSelectGraphicsQuality={onSelectGraphicsQuality}
           onSelectLanguage={onSelectLanguage}
           multiplayerCode={multiplayerCode}
@@ -1045,7 +1276,7 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
       )}
 
       {/* Compact Chapter Objective & Scene Replay Card for Story / Career Chapters */}
-      {!telemetry.cutscene?.active && !cutscenePreviewOnly && (activeStoryChapter || activeCareerChapter) && (
+      {!telemetry.cutscene?.active && !telemetry.isPhotoMode && !cutscenePreviewOnly && (activeStoryChapter || activeCareerChapter) && (
         <div className="fixed bottom-24 left-3 sm:left-4 z-20 max-w-xs bg-zinc-950/92 border border-zinc-800 rounded-xl px-3.5 py-2.5 shadow-xl pointer-events-auto">
           {(() => {
             const ch = activeStoryChapter ?? activeCareerChapter!;
@@ -1105,7 +1336,7 @@ export const GamePlayScreen: React.FC<GamePlayScreenProps> = ({
         />
       )}
 
-      {!telemetry.cutscene?.active && activeLocation && (
+      {!telemetry.cutscene?.active && !telemetry.isPhotoMode && activeLocation && (
         <AccessibleLocationModal
           location={activeLocation}
           profile={profile}
